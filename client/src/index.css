@@ -116,6 +116,189 @@ body {
   box-shadow: 0 2px 10px rgba(197, 155, 39, 0.25);
 }
 
+.intro-splash {
+  position: fixed;
+  z-index: 2000;
+  inset: 0;
+  display: grid;
+  overflow: hidden;
+  place-items: center;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.98), rgba(250, 246, 238, 0.98) 66%),
+    var(--bg-cream);
+  color: var(--dark-charcoal);
+  pointer-events: all;
+  animation: intro-splash-exit 3s ease-in-out forwards;
+}
+
+.intro-splash-orbit {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border: 1px solid rgba(197, 155, 39, 0.22);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.intro-splash-orbit-one {
+  width: min(76vw, 340px);
+  aspect-ratio: 1;
+  animation: intro-orbit-expand 2.4s ease-out infinite;
+}
+
+.intro-splash-orbit-two {
+  width: min(60vw, 270px);
+  aspect-ratio: 1;
+  border-style: dashed;
+  opacity: 0.5;
+  transform: translate(-50%, -50%);
+  animation: intro-orbit-rotate 18s linear infinite;
+}
+
+.intro-splash-content {
+  position: relative;
+  z-index: 1;
+  padding: 24px;
+  text-align: center;
+}
+
+.intro-splash-emblem {
+  position: relative;
+  display: grid;
+  width: 82px;
+  aspect-ratio: 1;
+  place-items: center;
+  margin: 0 auto 20px;
+  border: 1px solid var(--gold-primary);
+  border-radius: 50%;
+  color: var(--gold-hover);
+  animation: intro-emblem-appear 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.intro-splash-emblem::before {
+  position: absolute;
+  inset: -8px;
+  border: 1px solid var(--gold-border);
+  border-radius: 50%;
+  content: "";
+  animation: intro-halo-breathe 2.4s ease-in-out infinite;
+}
+
+.intro-splash-emblem span {
+  font-family: var(--font-serif);
+  font-size: 1.65rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.intro-splash-title {
+  font-family: var(--font-serif);
+  font-size: clamp(1.8rem, 6vw, 2.55rem);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  animation: intro-text-appear 0.7s 0.25s both;
+}
+
+.intro-splash-subtitle {
+  margin-top: 5px;
+  color: var(--gold-hover);
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  animation: intro-text-appear 0.7s 0.4s both;
+}
+
+.intro-splash-rule {
+  display: block;
+  width: 0;
+  height: 1px;
+  margin: 19px auto 13px;
+  background: var(--gold-primary);
+  animation: intro-rule-appear 0.6s 0.65s ease-out forwards;
+}
+
+.intro-splash-message {
+  color: var(--body-muted);
+  font-family: var(--font-serif);
+  font-size: 0.95rem;
+  font-style: italic;
+  animation: intro-text-appear 0.7s 0.7s both;
+}
+
+@keyframes intro-splash-exit {
+  0%, 78% {
+    opacity: 1;
+    visibility: visible;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+@keyframes intro-orbit-expand {
+  0% {
+    opacity: 0.1;
+    transform: translate(-50%, -50%) scale(0.85);
+  }
+  65% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+}
+
+@keyframes intro-orbit-rotate {
+  from {
+    transform: translate(-50%, -50%) rotate(0);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes intro-halo-breathe {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+}
+
+@keyframes intro-emblem-appear {
+  from {
+    opacity: 0;
+    transform: scale(0.7) rotate(-18deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0);
+  }
+}
+
+@keyframes intro-text-appear {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes intro-rule-appear {
+  to {
+    width: 74px;
+  }
+}
+
 /* Main Container Layout */
 .main-wrapper {
   max-width: 860px;
@@ -154,28 +337,86 @@ body {
 }
 
 .treatment-highlights {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  display: block;
 }
 
 .treatment-highlight {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 18px;
-  background: var(--gold-light);
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 22px 24px;
+  background: linear-gradient(120deg, #fffdfa, var(--gold-light));
   border: 1px solid var(--gold-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-subtle);
 }
 
-.treatment-highlight span {
-  font-weight: 600;
+.treatment-highlight-copy {
+  min-width: 0;
 }
 
-.treatment-highlight strong {
+.treatment-highlight-eyebrow {
+  margin-bottom: 5px;
   color: var(--gold-hover);
-  font-size: 0.8rem;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.treatment-highlight-names {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.treatment-highlight-names span {
+  font-size: 1.02rem;
+  font-weight: 700;
+}
+
+.treatment-highlight-names .treatment-highlight-divider {
+  color: var(--gold-primary);
+  font-size: 1.2rem;
+}
+
+.treatment-highlight-claim {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 15px;
+  border: 1px solid var(--gold-border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.treatment-highlight-check {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--gold-light);
+  color: var(--gold-hover);
+  font-weight: 800;
+}
+
+.treatment-highlight-claim > div {
+  display: grid;
+  gap: 1px;
+}
+
+.treatment-highlight-claim > div > span {
+  color: var(--body-muted);
+  font-size: 0.68rem;
+}
+
+.treatment-highlight-claim strong {
+  color: var(--gold-hover);
+  font-size: 0.76rem;
   letter-spacing: 0.06em;
 }
 
@@ -659,6 +900,16 @@ body {
 
 /* Mobile & Tablet Media Queries */
 @media (max-width: 640px) {
+  .treatment-highlight {
+    align-items: stretch;
+    flex-direction: column;
+    padding: 20px;
+  }
+
+  .treatment-highlight-claim {
+    align-self: flex-start;
+  }
+
   .stepper-container {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -713,9 +964,17 @@ body {
 }
 
 @media (max-width: 380px) {
-  .treatment-highlights,
   .ingredient-list {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intro-splash,
+  .intro-splash * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
 

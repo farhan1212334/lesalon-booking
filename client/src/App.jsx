@@ -34,6 +34,22 @@ function requestAvailability(date, duration, stylistId, signal) {
   return apiRequest(`/api/availability?${params}`, { signal, cache: 'no-store' });
 }
 
+function SalonIntroAnimation() {
+  return (
+    <div className="intro-splash" role="status" aria-label="Welcome to Le Salon NYC">
+      <div className="intro-splash-orbit intro-splash-orbit-one" aria-hidden="true" />
+      <div className="intro-splash-orbit intro-splash-orbit-two" aria-hidden="true" />
+      <div className="intro-splash-content">
+        <div className="intro-splash-emblem" aria-hidden="true"><span>LS</span></div>
+        <p className="intro-splash-title">Le Salon NYC</p>
+        <p className="intro-splash-subtitle">Exclusively Organic</p>
+        <span className="intro-splash-rule" aria-hidden="true" />
+        <p className="intro-splash-message">A more natural beauty experience</p>
+      </div>
+    </div>
+  );
+}
+
 function getSalonDateString(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: SALON_TIME_ZONE,
@@ -125,6 +141,10 @@ const getMaxDateStr = () => {
 export default function App() {
   const [activeTab, setActiveTab] = useState('book'); // 'book' | 'manage' | 'admin'
   const [navigationError, setNavigationError] = useState('');
+  const [showIntroAnimation, setShowIntroAnimation] = useState(() => (
+    typeof window.matchMedia !== 'function'
+    || !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ));
   const [hasStartedBooking, setHasStartedBooking] = useState(false);
   const [step, setStep] = useState(1);
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -137,6 +157,12 @@ export default function App() {
   const [selectedServices, setSelectedServices] = useState([]);
   const [selectedStylist, setSelectedStylist] = useState(STYLISTS_DATA[0]);
   const [selectedDate, setSelectedDate] = useState(getTodayStr());
+
+  useEffect(() => {
+    if (!showIntroAnimation) return undefined;
+    const timeoutId = window.setTimeout(() => setShowIntroAnimation(false), 3000);
+    return () => window.clearTimeout(timeoutId);
+  }, [showIntroAnimation]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -427,6 +453,7 @@ export default function App() {
 
   return (
     <div>
+      {showIntroAnimation && <SalonIntroAnimation />}
       {/* Header Bar */}
       <header className="app-header">
         <div className="header-container">
@@ -480,16 +507,25 @@ export default function App() {
                 <p>Discover the products and treatments we use before you begin your appointment.</p>
               </div>
 
-              <div className="treatment-highlights" aria-label="Formaldehyde-free treatments">
+              <section className="treatment-highlights" aria-label="Formaldehyde-free treatments">
                 <div className="treatment-highlight">
-                  <span>Organic Perm</span>
-                  <strong>NO FORMALDEHYDE</strong>
+                  <div className="treatment-highlight-copy">
+                    <p className="treatment-highlight-eyebrow">Formaldehyde-free salon treatments</p>
+                    <div className="treatment-highlight-names">
+                      <span>Organic Perm</span>
+                      <span className="treatment-highlight-divider" aria-hidden="true">+</span>
+                      <span>Keratin Protein Treatments</span>
+                    </div>
+                  </div>
+                  <div className="treatment-highlight-claim">
+                    <span className="treatment-highlight-check" aria-hidden="true">✓</span>
+                    <div>
+                      <span>Shared promise</span>
+                      <strong>NO FORMALDEHYDE</strong>
+                    </div>
+                  </div>
                 </div>
-                <div className="treatment-highlight">
-                  <span>Keratin Protein Treatments</span>
-                  <strong>NO FORMALDEHYDE</strong>
-                </div>
-              </div>
+              </section>
 
               <section className="color-products" aria-labelledby="color-products-title">
                 <div className="color-products-copy">
@@ -930,11 +966,19 @@ export default function App() {
                       </div>
                       <div className="policy-item">
                         <span>•</span>
-                        <span><strong>Punctuality Policy:</strong> Please arrive 5–10 minutes prior to start time. Late arrivals exceeding 15 minutes may require rescheduling.</span>
+                        <span><strong>Arrival Time:</strong> Please arrive 10–15 minutes before your appointment.</span>
                       </div>
                       <div className="policy-item">
                         <span>•</span>
                         <span><strong>Exclusively Organic:</strong> We exclusively use certified organic, non-toxic hair products.</span>
+                      </div>
+                      <div className="policy-item">
+                        <span>•</span>
+                        <span><strong>Service Satisfaction:</strong> If you are not satisfied with the work, we will work with you to correct it. Refunds are not available.</span>
+                      </div>
+                      <div className="policy-item">
+                        <span>•</span>
+                        <span><strong>Payment Methods:</strong> We accept all payment methods except American Express.</span>
                       </div>
                     </div>
 
