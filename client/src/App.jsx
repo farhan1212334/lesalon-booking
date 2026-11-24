@@ -414,9 +414,15 @@ export default function App() {
       });
       const appointment = result.appointment;
       setAvailabilityRefreshKey((key) => key + 1);
+      const customerEmailMessage = result.emailStatus.sent
+        ? ' A cancellation confirmation was emailed to you.'
+        : ` The confirmation email could not be sent: ${result.emailStatus.customer?.error || result.emailStatus.message}`;
+      const salonEmailMessage = result.emailStatus.admin?.accepted
+        ? ' The salon was notified.'
+        : ` The salon notification could not be sent: ${result.emailStatus.admin?.error || 'No notification status was returned.'}`;
       setCancelFeedback({
         success: true,
-        message: `Reservation ${appointment.referenceCode} canceled for ${appointment.date} at ${appointment.startTime}.${result.emailStatus.sent ? ' The cancellation email was accepted by Brevo.' : ` ${result.emailStatus.customer?.error || result.emailStatus.message}`}`
+        message: `Reservation ${appointment.referenceCode} canceled for ${appointment.date} at ${appointment.startTime}.${customerEmailMessage}${salonEmailMessage}`
       });
     } catch (error) {
       setCancelFeedback({

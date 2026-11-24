@@ -1171,6 +1171,42 @@ async function sendCancellationEmail(appointment) {
   }
 }
 
+async function sendSalonCancellationNotification(appointment) {
+  const adminEmail = (process.env.ADMIN_EMAIL || process.env.SALON_NOTIFICATION_EMAIL || '')
+    .trim()
+    .toLowerCase();
+  if (!adminEmail) {
+    const error = 'ADMIN_EMAIL is not set in the backend environment.';
+    console.error(`Brevo salon cancellation notification failed for reference ${appointment.referenceCode}:`, error);
+    return { accepted: false, error };
+  }
+
+  try {
+    await sendBrevoEmail({
+      to: adminEmail,
+      subject: `Customer canceled appointment — ${appointment.referenceCode}`,
+      htmlContent: `
+        <div style="font-family:Arial,sans-serif;color:#333;max-width:600px;margin:auto;padding:24px">
+          <h2>Customer canceled an appointment</h2>
+          <p>The following appointment was canceled by the customer. Its time slot is now available.</p>
+          <p><strong>Customer:</strong> ${escapeHtml(appointment.fullName)}<br>
+          <strong>Email:</strong> ${escapeHtml(appointment.email)}<br>
+          <strong>Phone:</strong> ${escapeHtml(appointment.phone)}<br>
+          <strong>Services:</strong> ${escapeHtml(appointment.serviceNames.join(', '))}<br>
+          <strong>Stylist:</strong> ${escapeHtml(appointment.stylistName)}<br>
+          <strong>Date and time:</strong> ${escapeHtml(appointment.date)}, ${escapeHtml(appointment.startTime)} – ${escapeHtml(appointment.endTime)} (New York time)<br>
+          <strong>Notes:</strong> ${escapeHtml(appointment.notes || 'None')}<br>
+          <strong>Reference code:</strong> ${escapeHtml(appointment.referenceCode)}</p>
+        </div>`,
+    });
+    console.info(`Brevo salon cancellation notification accepted for reference ${appointment.referenceCode}.`);
+    return { accepted: true };
+  } catch (error) {
+    console.error(`Brevo salon cancellation notification failed for reference ${appointment.referenceCode}:`, error.message);
+    return { accepted: false, error: error.message };
+  }
+}
+
 app.post(['/api/admin/appointments/:id/cancel', '/api/admin-cancel'], requireAdmin, async (req, res) => {
   const appointmentId = req.params.id || req.body?.appointmentId;
   if (typeof appointmentId !== 'string' && typeof appointmentId !== 'number' ||
@@ -1299,12 +1335,15 @@ app.post('/api/cancel', async (req, res) => {
     }
 
     const appointment = formatAppointment(result.rows[0]);
-    const emailStatus = await sendCancellationEmail(appointment);
+    const [emailStatus, salonEmailStatus] = await Promise.all([
+      sendCancellationEmail(appointment),
+      sendSalonCancellationNotification(appointment),
+    ]);
     return res.status(200).json({
       success: true,
       message: 'Reservation canceled successfully.',
       appointment,
-      emailStatus,
+      emailStatus: { ...emailStatus, admin: salonEmailStatus },
     });
   } catch (error) {
     console.error('Appointment cancellation failed:', error.message);
