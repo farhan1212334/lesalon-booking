@@ -501,7 +501,7 @@ async function initializeDatabase() {
       start_minute INTEGER NOT NULL,
       end_minute INTEGER NOT NULL,
       status VARCHAR(16) NOT NULL DEFAULT 'confirmed'
-        CHECK (status IN ('confirmed', 'canceled')),
+        CHECK (status IN ('confirmed', 'canceled', 'completed')),
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       reminder_sent_at TIMESTAMPTZ,
       CHECK (start_minute >= 0 AND end_minute > start_minute AND end_minute <= 1440)
@@ -519,6 +519,22 @@ async function initializeDatabase() {
     );
     ALTER TABLE booking_appointments
       ADD COLUMN IF NOT EXISTS reminder_sent_at TIMESTAMPTZ;
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conrelid = 'booking_appointments'::regclass
+          AND conname = 'booking_appointments_status_check'
+          AND pg_get_constraintdef(oid) ILIKE '%completed%'
+      ) THEN
+        ALTER TABLE booking_appointments
+          DROP CONSTRAINT IF EXISTS booking_appointments_status_check;
+        ALTER TABLE booking_appointments
+          ADD CONSTRAINT booking_appointments_status_check
+          CHECK (status IN ('confirmed', 'canceled', 'completed'));
+      END IF;
+    END $$;
     CREATE INDEX IF NOT EXISTS booking_appointments_date_status_idx
       ON booking_appointments (appointment_date, status);
     CREATE TABLE IF NOT EXISTS admin_login_attempts (
@@ -902,7 +918,7 @@ app.get(['/api/admin/appointments', '/api/admin-appointments'], requireAdmin, as
   const limit = Number(req.query.limit || 50);
   const offset = Number(req.query.offset || 0);
 
-  if (!['all', 'confirmed', 'canceled'].includes(status)) {
+  if (!['all', 'confirmed', 'canceled', 'completed'].includes(status)) {
     return res.status(400).json({ error: 'Choose a valid appointment status filter.' });
   }
   if (search.length > 100) {
@@ -1266,6 +1282,18 @@ app.get('/api/cron/appointment-reminders', async (req, res) => {
       return res.status(200).json({ success: true, skipped: true, reason: 'A reminder run is already in progress.' });
     }
 
+    const completedResult = await client.query(
+      `UPDATE booking_appointments
+       SET status = 'completed'
+       WHERE status = 'confirmed'
+         AND ((appointment_date + end_minute * INTERVAL '1 minute') AT TIME ZONE $1) <= NOW()
+       RETURNING id;`,
+      [TIME_ZONE]
+    );
+    if (completedResult.rowCount > 0) {
+      console.info(`Marked ${completedResult.rowCount} elapsed appointments as completed.`);
+    }
+
     const due = await client.query(
       `SELECT * FROM booking_appointments
        WHERE status = 'confirmed'
@@ -1295,7 +1323,12 @@ app.get('/api/cron/appointment-reminders', async (req, res) => {
         console.error(`Appointment reminder failed for ${appointment.referenceCode}:`, error.message);
       }
     }
-    return res.status(failed ? 502 : 200).json({ success: failed === 0, sent, failed });
+    return res.status(failed ? 502 : 200).json({
+      success: failed === 0,
+      completed: completedResult.rowCount,
+      sent,
+      failed,
+    });
   } catch (error) {
     console.error('Appointment reminder run failed:', error.message);
     return res.status(503).json({ error: 'Appointment reminders are temporarily unavailable.' });

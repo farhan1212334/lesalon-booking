@@ -30,20 +30,23 @@ rate-limited using PostgreSQL. Leaving the Admin tab signs out the current
 session; opening it again requires the PIN. Signed-in admins can browse appointments in a
 day/week calendar or the existing paginated list. The calendar places
 appointments on their matching date and time; the list shows upcoming confirmed
-appointments in nearest-first order, followed by recent and canceled records.
-Canceled appointments are excluded from the default confirmed calendar/list and
-remain available through status filters. Admins can search and filter records,
-and search customer records by name, email, or phone to view their appointment
-history grouped by email address. Admins can add, edit, and archive services in
+appointments in nearest-first order, followed by completed, past, and canceled
+records.
+Canceled and completed appointments are excluded from the default confirmed
+calendar/list and remain available through status filters. The daily Vercel job
+marks appointments completed after their scheduled end time and preserves them
+in history; completion may appear on the next daily run. Admins can search and
+filter appointments, and search customer records by name, email, or phone to
+view their history grouped by email address. Admins can add, edit, and archive services in
 the database-backed catalog; catalog changes affect new bookings, while
 existing appointments retain their saved service, price, and duration. Admin
 cancellations use the existing customer cancellation email flow. Admins can
-also permanently erase every appointment record, including canceled bookings,
-after confirming; this removes the associated customer appointment history and
-releases all booked time slots without deleting the service catalog or admin
-settings. When a customer cancels a reservation, the customer receives a
-confirmation and the salon receives a cancellation notice at `ADMIN_EMAIL` (or
-`SALON_NOTIFICATION_EMAIL` as a fallback).
+also permanently erase every appointment record, including canceled and
+completed bookings, after confirming; this removes the associated customer
+appointment history and releases all booked time slots without deleting the
+service catalog or admin settings. When a customer cancels a reservation, the
+customer receives a confirmation and the salon receives a cancellation notice
+at `ADMIN_EMAIL` (or `SALON_NOTIFICATION_EMAIL` as a fallback).
 Customers who accept the reservation policies receive one transactional email
 reminder on the day before a confirmed appointment. Vercel runs the reminder
 job daily at 14:00 UTC (approximately 9:00 or 10:00 a.m. in New York, depending
@@ -57,9 +60,9 @@ Confirmed appointments reserve their full service-duration interval across all
 stylists. Available start times are recalculated for the selected service
 duration; a start is unavailable if its time window overlaps a confirmed
 appointment, while back-to-back appointments are allowed. Canceled appointments
-do not block availability. Booking requests for the same date are serialized in
-PostgreSQL and checked against the same interval rule, so concurrent submissions
-cannot create overlapping appointments.
+and completed appointments do not block availability. Booking requests for the
+same date are serialized in PostgreSQL and checked against the same interval
+rule, so concurrent submissions cannot create overlapping appointments.
 
 ## Local development
 

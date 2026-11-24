@@ -1623,6 +1623,12 @@ body {
   color: var(--body-muted);
 }
 
+.admin-calendar-event.completed {
+  border-color: var(--gold-border);
+  background: var(--gold-light);
+  color: var(--gold-hover);
+}
+
 .admin-calendar-event.selected {
   z-index: 2;
   box-shadow: 0 0 0 2px var(--gold-hover);
@@ -1697,6 +1703,11 @@ body {
 .admin-status.canceled {
   background: #f5f4f0;
   color: var(--body-muted);
+}
+
+.admin-status.completed {
+  background: var(--gold-light);
+  color: var(--gold-hover);
 }
 
 .admin-appointment-details {

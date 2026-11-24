@@ -122,7 +122,9 @@ function AppointmentCard({ appointment, onCancel, isCanceling }) {
         <div>
           <h3>{appointment.fullName}</h3>
           <span className={`admin-status ${appointment.status}`}>
-            {appointment.status === 'confirmed' ? 'Confirmed' : 'Canceled'}
+            {appointment.status === 'confirmed'
+              ? 'Confirmed'
+              : appointment.status === 'completed' ? 'Completed' : 'Canceled'}
           </span>
         </div>
         <strong className="admin-reference">{appointment.referenceCode}</strong>
@@ -347,7 +349,9 @@ function CustomerHistoryView() {
                   const upcoming = appointment.status === 'confirmed' && appointment.date >= getSalonToday();
                   const statusLabel = appointment.status === 'canceled'
                     ? 'Canceled'
-                    : upcoming ? 'Confirmed · Upcoming' : 'Confirmed · Past';
+                    : appointment.status === 'completed'
+                      ? 'Completed'
+                      : upcoming ? 'Confirmed · Upcoming' : 'Confirmed · Past';
                   return (
                     <article className="admin-customer-appointment" key={appointment.id}>
                       <div>
@@ -1093,6 +1097,7 @@ export default function AdminPanel() {
           >
             <option value="all">All appointments</option>
             <option value="confirmed">Confirmed</option>
+            <option value="completed">Completed</option>
             <option value="canceled">Canceled</option>
           </select>
         </div>
@@ -1192,7 +1197,7 @@ export default function AdminPanel() {
             <p className="admin-clear-warning">Permanent action</p>
             <h3 id="adminClearTitle">Erase all appointment records?</h3>
             <p id="adminClearDescription">
-              This permanently deletes every confirmed and canceled appointment, including customer contact details, notes, and appointment history. All booked time slots will be released. Your service catalog and admin settings will remain.
+              This permanently deletes every confirmed, completed, and canceled appointment, including customer contact details, notes, and appointment history. All booked time slots will be released. Your service catalog and admin settings will remain.
             </p>
             <p className="admin-clear-irreversible">This cannot be undone.</p>
             {clearError && <div className="status-alert alert-warning" role="alert">{clearError}</div>}
