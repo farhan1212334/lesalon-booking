@@ -16,6 +16,9 @@ const ADMIN_SESSION_DURATION_MS = 8 * 60 * 60 * 1000;
 const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const ADMIN_LOGIN_MAX_FAILURES = 5;
 const APPOINTMENT_REMINDER_LOCK_KEY = 1280267665;
+const CUSTOMER_CANCELLATION_NOTICE_MINUTES = 24 * 60;
+const SALON_PHONE = '(212) 949-6693';
+const SALON_ADDRESS = '310 East 44th St. (between 1st and 2nd Avenue), New York, NY 10017';
 const STYLISTS = [
   { id: 'ashraf', name: 'Ashraf' },
 ];
@@ -112,6 +115,24 @@ function formatTime(minutes) {
   return `${hour12}:${String(minute).padStart(2, '0')} ${suffix}`;
 }
 
+function formatLongDate(dateString) {
+  return new Intl.DateTimeFormat('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(`${dateString}T00:00:00.000Z`));
+}
+
+function getMinutesUntilAppointment(dateString, startMinute) {
+  const today = getSalonDate();
+  const dayDifference = Math.round(
+    (new Date(`${dateString}T00:00:00.000Z`) - new Date(`${today}T00:00:00.000Z`)) / 86400000
+  );
+  return dayDifference * 1440 + startMinute - getCurrentSalonMinutes();
+}
+
 function parseTime(value) {
   if (typeof value !== 'string') return null;
   const match = value.trim().match(/^(1[0-2]|0?[1-9]):([0-5]\d)\s*(AM|PM)$/i);
@@ -198,6 +219,12 @@ function escapeHtml(value) {
   }[character]));
 }
 
+const SALON_EMAIL_FOOTER = `
+      <p style="color:#6b6560;font-size:13px;border-top:1px solid #e7e3da;padding-top:12px;margin-top:20px">
+        Le Salon NYC · ${escapeHtml(SALON_ADDRESS)}<br>
+        Phone: <a href="tel:2129496693">${escapeHtml(SALON_PHONE)}</a>
+      </p>`;
+
 async function sendBrevoEmail({ to, subject, htmlContent }) {
   const apiKey = process.env.BREVO_API_KEY;
   const senderEmail = process.env.SENDER_EMAIL || process.env.SMTP_EMAIL;
@@ -253,7 +280,7 @@ async function sendBookingEmails(appointment) {
   const customerName = escapeHtml(appointment.fullName);
   const serviceNames = escapeHtml(appointment.serviceNames.join(', '));
   const stylistName = escapeHtml(appointment.stylistName);
-  const date = escapeHtml(appointment.date);
+  const date = escapeHtml(formatLongDate(appointment.date));
   const startTime = escapeHtml(appointment.startTime);
   const endTime = escapeHtml(appointment.endTime);
   const referenceCode = escapeHtml(appointment.referenceCode);
@@ -271,7 +298,8 @@ async function sendBookingEmails(appointment) {
       <strong>Time:</strong> ${startTime} – ${endTime} (New York time)<br>
       <strong>Estimate:</strong> ${price}<br>
       <strong>Reference code:</strong> ${referenceCode}</p>
-      <p>Use your reference code and email address to cancel this appointment.</p>
+      <p>Please arrive 10–15 minutes before your appointment. To cancel, use your reference code and email address in the Manage / Cancel tab of our booking page at least 24 hours before your appointment. For changes within 24 hours, please call ${escapeHtml(SALON_PHONE)}.</p>
+      ${SALON_EMAIL_FOOTER}
     </div>`;
   const salonHtml = `
     <div style="font-family:Arial,sans-serif;color:#333;max-width:600px;margin:auto;padding:24px">
@@ -303,7 +331,7 @@ async function sendBookingEmails(appointment) {
           subject: `New appointment — ${appointment.referenceCode}`,
           htmlContent: salonHtml,
         })
-        : Promise.reject(new Error('ADMIN_EMAIL is not set in the Render environment.')),
+        : Promise.reject(new Error('ADMIN_EMAIL is not set in the backend environment.')),
     },
   ];
   const results = await Promise.all(deliveries.map(async ({ recipient, send }) => {
@@ -331,7 +359,7 @@ async function sendAppointmentReminder(appointment) {
   const customerName = escapeHtml(appointment.fullName);
   const serviceNames = escapeHtml(appointment.serviceNames.join(', '));
   const stylistName = escapeHtml(appointment.stylistName);
-  const date = escapeHtml(appointment.date);
+  const date = escapeHtml(formatLongDate(appointment.date));
   const startTime = escapeHtml(appointment.startTime);
   const endTime = escapeHtml(appointment.endTime);
   const referenceCode = escapeHtml(appointment.referenceCode);
@@ -345,7 +373,8 @@ async function sendAppointmentReminder(appointment) {
       <strong>Date:</strong> ${date}<br>
       <strong>Time:</strong> ${startTime} – ${endTime} (New York time)<br>
       <strong>Reference code:</strong> ${referenceCode}</p>
-      <p>Please arrive 5–10 minutes before your appointment. To cancel or make changes, use the reference code and email address associated with your reservation.</p>
+      <p>Please arrive 10–15 minutes before your appointment. If you need to cancel or make changes, please call us at ${escapeHtml(SALON_PHONE)}.</p>
+      ${SALON_EMAIL_FOOTER}
     </div>`;
   return sendBrevoEmail({
     to: appointment.email,
@@ -590,6 +619,21 @@ function ensureDatabaseInitialized() {
     });
   }
   return databaseInitialization;
+}
+
+async function markElapsedAppointmentsCompleted(queryable = pool) {
+  const result = await queryable.query(
+    `UPDATE booking_appointments
+     SET status = 'completed'
+     WHERE status = 'confirmed'
+       AND ((appointment_date + end_minute * INTERVAL '1 minute') AT TIME ZONE $1) <= NOW()
+     RETURNING id;`,
+    [TIME_ZONE]
+  );
+  if (result.rowCount > 0) {
+    console.info(`Marked ${result.rowCount} elapsed appointments as completed.`);
+  }
+  return result.rowCount;
 }
 
 async function healthCheck(_req, res) {
@@ -890,6 +934,7 @@ app.get(['/api/admin/customer-appointments', '/api/admin-customer-appointments']
   }
 
   try {
+    await markElapsedAppointmentsCompleted();
     const result = await pool.query(
       `SELECT * FROM booking_appointments
        WHERE LOWER(email) = $1
@@ -969,6 +1014,7 @@ app.get(['/api/admin/appointments', '/api/admin-appointments'], requireAdmin, as
   values.push(limit + 1, offset);
 
   try {
+    await markElapsedAppointmentsCompleted();
     const result = await pool.query(
       `SELECT * FROM booking_appointments
        ${whereClause}
@@ -1039,10 +1085,14 @@ async function availabilityHandler(req, res) {
        WHERE appointment_date = $1 AND status = 'confirmed';`,
       [date]
     );
-    const schedule = getSchedule(date, duration).filter((slot) =>
-      date !== getSalonDate() || slot.startMinute > getCurrentSalonMinutes()
-    );
-    return res.status(200).json(getSlotAvailability(schedule, result.rows));
+    const fullSchedule = getSchedule(date, duration);
+    const isToday = date === getSalonDate();
+    const currentMinutes = getCurrentSalonMinutes();
+    const pastSlots = isToday
+      ? fullSchedule.filter((slot) => slot.startMinute <= currentMinutes).map((slot) => slot.start)
+      : [];
+    const schedule = fullSchedule.filter((slot) => !isToday || slot.startMinute > currentMinutes);
+    return res.status(200).json({ ...getSlotAvailability(schedule, result.rows), pastSlots });
   } catch (error) {
     console.error('Availability query failed:', error.message);
     return res.status(503).json({ error: 'Availability is temporarily unavailable. Please try again.' });
@@ -1172,8 +1222,9 @@ async function sendCancellationEmail(appointment) {
           <h2>Le Salon NYC — Appointment Canceled</h2>
           <p>Hello ${escapeHtml(appointment.fullName)}, your appointment has been canceled.</p>
           <p><strong>Services:</strong> ${escapeHtml(appointment.serviceNames.join(', '))}<br>
-          <strong>Date and time:</strong> ${escapeHtml(appointment.date)}, ${escapeHtml(appointment.startTime)} – ${escapeHtml(appointment.endTime)} (New York time)<br>
+          <strong>Date and time:</strong> ${escapeHtml(formatLongDate(appointment.date))}, ${escapeHtml(appointment.startTime)} – ${escapeHtml(appointment.endTime)} (New York time)<br>
           <strong>Reference code:</strong> ${escapeHtml(appointment.referenceCode)}</p>
+          ${SALON_EMAIL_FOOTER}
         </div>`,
     });
     return { sent: true, customer: { accepted: true } };
@@ -1210,7 +1261,7 @@ async function sendSalonCancellationNotification(appointment) {
           <strong>Phone:</strong> ${escapeHtml(appointment.phone)}<br>
           <strong>Services:</strong> ${escapeHtml(appointment.serviceNames.join(', '))}<br>
           <strong>Stylist:</strong> ${escapeHtml(appointment.stylistName)}<br>
-          <strong>Date and time:</strong> ${escapeHtml(appointment.date)}, ${escapeHtml(appointment.startTime)} – ${escapeHtml(appointment.endTime)} (New York time)<br>
+          <strong>Date and time:</strong> ${escapeHtml(formatLongDate(appointment.date))}, ${escapeHtml(appointment.startTime)} – ${escapeHtml(appointment.endTime)} (New York time)<br>
           <strong>Notes:</strong> ${escapeHtml(appointment.notes || 'None')}<br>
           <strong>Reference code:</strong> ${escapeHtml(appointment.referenceCode)}</p>
         </div>`,
@@ -1282,17 +1333,7 @@ app.get('/api/cron/appointment-reminders', async (req, res) => {
       return res.status(200).json({ success: true, skipped: true, reason: 'A reminder run is already in progress.' });
     }
 
-    const completedResult = await client.query(
-      `UPDATE booking_appointments
-       SET status = 'completed'
-       WHERE status = 'confirmed'
-         AND ((appointment_date + end_minute * INTERVAL '1 minute') AT TIME ZONE $1) <= NOW()
-       RETURNING id;`,
-      [TIME_ZONE]
-    );
-    if (completedResult.rowCount > 0) {
-      console.info(`Marked ${completedResult.rowCount} elapsed appointments as completed.`);
-    }
+    const completedCount = await markElapsedAppointmentsCompleted(client);
 
     const due = await client.query(
       `SELECT * FROM booking_appointments
@@ -1325,7 +1366,7 @@ app.get('/api/cron/appointment-reminders', async (req, res) => {
     }
     return res.status(failed ? 502 : 200).json({
       success: failed === 0,
-      completed: completedResult.rowCount,
+      completed: completedCount,
       sent,
       failed,
     });
@@ -1356,6 +1397,27 @@ app.post('/api/cancel', async (req, res) => {
   }
 
   try {
+    const existing = await pool.query(
+      `SELECT appointment_date, start_minute
+       FROM booking_appointments
+       WHERE reference_code = $1 AND LOWER(email) = $2 AND status = 'confirmed';`,
+      [referenceCode, email]
+    );
+    if (existing.rowCount === 0) {
+      return res.status(404).json({ error: 'No active reservation matches that reference code and email.' });
+    }
+    const minutesUntil = getMinutesUntilAppointment(
+      formatDateOnly(existing.rows[0].appointment_date),
+      existing.rows[0].start_minute
+    );
+    if (minutesUntil < CUSTOMER_CANCELLATION_NOTICE_MINUTES) {
+      return res.status(409).json({
+        error: minutesUntil <= 0
+          ? `This appointment has already started or passed. Please call the salon at ${SALON_PHONE} for help.`
+          : `Online cancellation closes 24 hours before your appointment. Please call the salon at ${SALON_PHONE} to cancel or change it.`,
+      });
+    }
+
     const result = await pool.query(
       `UPDATE booking_appointments
        SET status = 'canceled'

@@ -31,7 +31,32 @@ async function apiRequest(path, options = {}) {
 
 function requestAvailability(date, duration, stylistId, signal) {
   const params = new URLSearchParams({ date, duration: String(duration), stylistId });
-  return apiRequest(`/api/availability?${params}`, { signal, cache: 'no-store' });
+  return apiRequest(`/api/availability?${params}`, { signal, cache: 'no-store' })
+    .then((result) => ({
+      bookedSlots: result.bookedSlots || [],
+      overlappingSlots: result.overlappingSlots || [],
+      pastSlots: result.pastSlots || [],
+      loading: false,
+      error: '',
+    }));
+}
+
+const EMPTY_AVAILABILITY = { bookedSlots: [], overlappingSlots: [], pastSlots: [], loading: false, error: '' };
+
+function getCurrentSalonMinutes() {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: SALON_TIME_ZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return Number(values.hour) * 60 + Number(values.minute);
+}
+
+function formatPriceEstimate(price, hasConsultation) {
+  if (hasConsultation) return price > 0 ? `$${price} + consultation` : 'Price upon consultation';
+  return `$${price}`;
 }
 
 function SalonIntroAnimation() {
@@ -119,7 +144,8 @@ function generateStartAndEndSlots(dateString, totalDurationMinutes) {
       start: startTimeStr,
       end: endTimeStr,
       label: `${startTimeStr} – ${endTimeStr}`,
-      duration: totalDurationMinutes
+      duration: totalDurationMinutes,
+      startMinute: currentMins,
     });
 
     currentMins += 30; // 30-minute interval increments
@@ -197,37 +223,43 @@ export default function App() {
 
   // Time Slot Schedule Generator
   const scheduleInfo = generateStartAndEndSlots(selectedDate, totalDuration);
-  const [selectedSlotObj, setSelectedSlotObj] = useState(scheduleInfo.slots[0] || null);
-  const [availability, setAvailability] = useState({
-    bookedSlots: [],
-    overlappingSlots: [],
-    loading: false,
-    error: '',
-  });
+  const [selectedSlotObj, setSelectedSlotObj] = useState(null);
+  const [availability, setAvailability] = useState(EMPTY_AVAILABILITY);
   const [availabilityRefreshKey, setAvailabilityRefreshKey] = useState(0);
 
+  // A slot is unavailable when it is booked, overlaps a booking, or has already started today.
+  const isSlotUnavailable = (slot) => (
+    availability.bookedSlots.includes(slot.start) ||
+    availability.overlappingSlots.includes(slot.start) ||
+    availability.pastSlots.includes(slot.start) ||
+    (selectedDate === getTodayStr() && slot.startMinute <= getCurrentSalonMinutes())
+  );
+  const availableSlots = availability.loading || availability.error
+    ? []
+    : scheduleInfo.slots.filter((slot) => !isSlotUnavailable(slot));
+  const selectedSlotIsAvailable = Boolean(selectedSlotObj) &&
+    availableSlots.some((slot) => slot.start === selectedSlotObj.start);
+
+  // Keep the selection on an open time: pick the first available slot when the
+  // current one is missing or no longer available.
   useEffect(() => {
-    setSelectedSlotObj(scheduleInfo.slots[0] || null);
-  }, [selectedDate, totalDuration]);
+    if (availability.loading || availability.error) return;
+    if (!selectedSlotIsAvailable) setSelectedSlotObj(availableSlots[0] || null);
+  }, [availability, selectedDate, totalDuration]);
 
   useEffect(() => {
     if (totalDuration <= 0) {
-      setAvailability({ bookedSlots: [], overlappingSlots: [], loading: false, error: '' });
+      setAvailability(EMPTY_AVAILABILITY);
       return undefined;
     }
 
     const controller = new AbortController();
-    setAvailability({ bookedSlots: [], overlappingSlots: [], loading: true, error: '' });
+    setAvailability({ ...EMPTY_AVAILABILITY, loading: true });
     requestAvailability(selectedDate, totalDuration, selectedStylist.id, controller.signal)
-      .then((result) => setAvailability({
-        bookedSlots: result.bookedSlots,
-        overlappingSlots: result.overlappingSlots,
-        loading: false,
-        error: '',
-      }))
+      .then(setAvailability)
       .catch((error) => {
         if (error.name !== 'AbortError') {
-          setAvailability({ bookedSlots: [], overlappingSlots: [], loading: false, error: error.message });
+          setAvailability({ ...EMPTY_AVAILABILITY, error: error.message });
         }
       });
 
@@ -242,12 +274,7 @@ export default function App() {
       if (controller) controller.abort();
       controller = new AbortController();
       requestAvailability(selectedDate, totalDuration, selectedStylist.id, controller.signal)
-        .then((result) => setAvailability({
-          bookedSlots: result.bookedSlots,
-          overlappingSlots: result.overlappingSlots,
-          loading: false,
-          error: '',
-        }))
+        .then(setAvailability)
         .catch((error) => {
           if (error.name !== 'AbortError') {
             setAvailability((current) => ({ ...current, loading: false, error: error.message }));
@@ -330,8 +357,8 @@ export default function App() {
       return;
     }
 
-    if (!selectedSlotObj) {
-      setValidationError('Please select an available appointment time.');
+    if (!selectedSlotIsAvailable) {
+      setValidationError('Please go back and select an available appointment time.');
       return;
     }
 
@@ -353,26 +380,14 @@ export default function App() {
       });
       const appointment = result.appointment;
       requestAvailability(selectedDate, totalDuration, selectedStylist.id)
-        .then((availabilityResult) => setAvailability({
-          bookedSlots: availabilityResult.bookedSlots,
-          overlappingSlots: availabilityResult.overlappingSlots,
-          loading: false,
-          error: '',
-        }))
-        .catch((error) => setAvailability({
-          bookedSlots: [],
-          overlappingSlots: [],
-          loading: false,
-          error: error.message,
-        }));
+        .then(setAvailability)
+        .catch((error) => setAvailability({ ...EMPTY_AVAILABILITY, error: error.message }));
       setActiveConfirmation({
         code: appointment.referenceCode,
         guestEmail: appointment.email,
         servicesList: appointment.serviceNames.join(', '),
         totalDuration: appointment.duration,
-        totalPriceDisplay: appointment.consultationRequired
-          ? `$${appointment.price} + Consultation Services`
-          : `$${appointment.price}`,
+        totalPriceDisplay: formatPriceEstimate(appointment.price, appointment.consultationRequired),
         stylistName: appointment.stylistName,
         date: appointment.date,
         timeLabel: `${appointment.startTime} – ${appointment.endTime}`,
@@ -381,18 +396,8 @@ export default function App() {
     } catch (error) {
       if (error.status === 409) {
         requestAvailability(selectedDate, totalDuration, selectedStylist.id)
-          .then((result) => setAvailability({
-            bookedSlots: result.bookedSlots,
-            overlappingSlots: result.overlappingSlots,
-            loading: false,
-            error: '',
-          }))
-          .catch((availabilityError) => setAvailability({
-            bookedSlots: [],
-            overlappingSlots: [],
-            loading: false,
-            error: availabilityError.message,
-          }));
+          .then(setAvailability)
+          .catch((availabilityError) => setAvailability({ ...EMPTY_AVAILABILITY, error: availabilityError.message }));
       }
       setValidationError(error.message);
     } finally {
@@ -414,15 +419,12 @@ export default function App() {
       });
       const appointment = result.appointment;
       setAvailabilityRefreshKey((key) => key + 1);
-      const customerEmailMessage = result.emailStatus.sent
-        ? ' A cancellation confirmation was emailed to you.'
-        : ` The confirmation email could not be sent: ${result.emailStatus.customer?.error || result.emailStatus.message}`;
-      const salonEmailMessage = result.emailStatus.admin?.accepted
-        ? ' The salon was notified.'
-        : ` The salon notification could not be sent: ${result.emailStatus.admin?.error || 'No notification status was returned.'}`;
+      const customerEmailMessage = result.emailStatus?.customer?.accepted
+        ? ' A cancellation confirmation has been emailed to you.'
+        : ' We could not send a confirmation email, but your cancellation is saved.';
       setCancelFeedback({
         success: true,
-        message: `Reservation ${appointment.referenceCode} canceled for ${appointment.date} at ${appointment.startTime}.${customerEmailMessage}${salonEmailMessage}`
+        message: `Reservation ${appointment.referenceCode} for ${appointment.date} at ${appointment.startTime} has been canceled.${customerEmailMessage}`
       });
     } catch (error) {
       setCancelFeedback({
@@ -562,15 +564,9 @@ export default function App() {
               <div style={{ fontSize: '3rem', color: '#059669', marginBottom: '12px' }}>✓</div>
               <h2 className="font-serif" style={{ fontSize: '1.6rem', marginBottom: '8px' }}>Reservation Confirmed</h2>
               <p style={{ color: '#6b6560', fontSize: '0.88rem', marginBottom: '24px' }}>
-                Your booking is saved. Email status (Brevo acceptance does not guarantee inbox delivery):
-                <br />
-                Customer confirmation: {activeConfirmation.emailStatus.customer.accepted
-                  ? `accepted for ${activeConfirmation.guestEmail}`
-                  : `failed — ${activeConfirmation.emailStatus.customer.error}`}
-                <br />
-                Admin notification: {activeConfirmation.emailStatus.admin.accepted
-                  ? 'accepted'
-                  : `failed — ${activeConfirmation.emailStatus.admin.error}`}
+                {activeConfirmation.emailStatus?.customer?.accepted
+                  ? `A confirmation email is on its way to ${activeConfirmation.guestEmail}. If you don't see it, please check your spam folder.`
+                  : "Your booking is saved, but we couldn't send the confirmation email. Please save your reference code below."}
               </p>
               <p style={{ color: '#6b6560', fontSize: '0.88rem', marginBottom: '16px' }}>
                 No payment is collected through this website when you book. The displayed price is an estimate.
@@ -624,7 +620,7 @@ export default function App() {
                   <div className="step-badge">{step > 3 ? '✓' : '3'}</div>
                   <span>3. Time Slots</span>
                 </div>
-                <div className={`step-item ${step === 4 ? 'active' : ''}`} onClick={() => selectedServices.length > 0 && setStep(4)}>
+                <div className={`step-item ${step === 4 ? 'active' : ''}`} onClick={() => selectedServices.length > 0 && selectedSlotIsAvailable && setStep(4)}>
                   <div className="step-badge">4</div>
                   <span>4. Confirm</span>
                 </div>
@@ -659,7 +655,7 @@ export default function App() {
                         </div>
                         <div style={{ textAlign: 'right', minWidth: '110px' }}>
                           <div style={{ fontSize: '1.2rem', fontWeight: 700, color: '#c59b27' }}>
-                            ${totalPrice} {hasConsultationService ? '+' : ''}
+                            {hasConsultationService && totalPrice === 0 ? 'Consultation' : `$${totalPrice}${hasConsultationService ? ' +' : ''}`}
                           </div>
                           <div style={{ fontSize: '0.78rem', color: '#6b6560', fontWeight: 600 }}>
                             ⏱ {totalDuration} Mins Total
@@ -764,11 +760,8 @@ export default function App() {
                       );
                     })}
                   </div>
-                  {!availability.loading && !availability.error &&
-                    !scheduleInfo.slots.some((slot) =>
-                      !availability.bookedSlots.includes(slot.start) &&
-                      !availability.overlappingSlots.includes(slot.start)
-                    ) && (
+                  {!availability.loading && !availability.error && !scheduleInfo.closed &&
+                    availableSlots.length === 0 && (
                       <p role="status" style={{ color: '#6b6560', marginTop: '12px' }}>
                         No appointment times are available for this date and service duration.
                       </p>
@@ -801,9 +794,7 @@ export default function App() {
                         max={getMaxDateStr()}
                         value={selectedDate}
                         onChange={(e) => {
-                          setSelectedDate(e.target.value);
-                          const sched = generateStartAndEndSlots(e.target.value, totalDuration);
-                          if (sched.slots.length > 0) setSelectedSlotObj(sched.slots[0]);
+                          if (e.target.value) setSelectedDate(e.target.value);
                         }}
                       />
                     </div>
@@ -832,17 +823,24 @@ export default function App() {
                           </p>
                         )}
 
+                        {!availability.loading && !availability.error && availableSlots.length === 0 && (
+                          <div className="status-alert alert-warning" role="status">
+                            No appointment times are available on this date for {totalDuration} minutes. Please choose another date.
+                          </div>
+                        )}
+
                         <div className="grid-slots-wide">
                           {scheduleInfo.slots.map((slot) => {
                             const isBooked = availability.bookedSlots.includes(slot.start);
                             const overlapsBooking = availability.overlappingSlots.includes(slot.start);
+                            const hasPassed = !isBooked && !overlapsBooking && isSlotUnavailable(slot);
                             const isSelected = selectedSlotObj && selectedSlotObj.start === slot.start;
 
                             return (
                               <button
                                 key={slot.start}
                                 type="button"
-                                disabled={isBooked || overlapsBooking || availability.loading || Boolean(availability.error)}
+                                disabled={isSlotUnavailable(slot) || availability.loading || Boolean(availability.error)}
                                 className={`slot-btn-wide ${isSelected ? 'selected' : ''}`}
                                 onClick={() => setSelectedSlotObj(slot)}
                               >
@@ -850,7 +848,9 @@ export default function App() {
                                 <span className="slot-duration-text">
                                   {isBooked
                                     ? 'Already Reserved'
-                                    : overlapsBooking
+                                    : hasPassed
+                                      ? 'Time has passed'
+                                      : overlapsBooking
                                       ? 'Unavailable — overlaps another appointment'
                                       : `Full ${totalDuration} min window`}
                                 </span>
@@ -869,9 +869,7 @@ export default function App() {
                     <button
                       type="button"
                       className="btn-primary"
-                      disabled={scheduleInfo.closed || !selectedSlotObj || availability.loading || Boolean(availability.error) ||
-                        availability.bookedSlots.includes(selectedSlotObj.start) ||
-                        availability.overlappingSlots.includes(selectedSlotObj.start)}
+                      disabled={scheduleInfo.closed || !selectedSlotIsAvailable}
                       onClick={() => setStep(4)}
                     >
                       Continue to Guest Details →
@@ -891,7 +889,7 @@ export default function App() {
                       <strong>Services:</strong> {selectedServices.map(s => s.name).join(', ')}
                     </p>
                     <p style={{ fontSize: '0.9rem', marginBottom: '6px' }}>
-                      <strong>Combined Duration & Cost:</strong> {totalDuration} Mins (${totalPrice} {hasConsultationService ? '+ Consultation' : ''})
+                      <strong>Combined Duration & Cost:</strong> {totalDuration} Mins ({formatPriceEstimate(totalPrice, hasConsultationService)})
                     </p>
                     <p style={{ fontSize: '0.9rem', marginBottom: '6px' }}>
                       <strong>Stylist:</strong> {selectedStylist.name}
@@ -964,7 +962,7 @@ export default function App() {
                     <div className="policy-list">
                       <div className="policy-item">
                         <span>•</span>
-                        <span><strong>24-Hour Notice:</strong> Free cancellations or adjustments can be completed up to 24 hours prior using your reference code.</span>
+                        <span><strong>24-Hour Notice:</strong> Free cancellations can be completed online up to 24 hours before your appointment using your reference code. For changes, or cancellations within 24 hours, please call the salon at <a href="tel:2129496693">(212) 949-6693</a>.</span>
                       </div>
                       <div className="policy-item">
                         <span>•</span>
@@ -1013,7 +1011,9 @@ export default function App() {
                       ← Back
                     </button>
                     <button type="submit" disabled={isSubmitting} className="btn-primary">
-                      {isSubmitting ? 'Confirming Reservation...' : `Confirm Reservation — $${totalPrice}`}
+                      {isSubmitting
+                        ? 'Confirming Reservation...'
+                        : `Confirm Reservation — ${formatPriceEstimate(totalPrice, hasConsultationService)}`}
                     </button>
                   </div>
                 </form>
@@ -1025,7 +1025,7 @@ export default function App() {
           <div className="card-box">
             <h3 className="font-serif" style={{ marginBottom: '8px', fontSize: '1.3rem' }}>Manage / Cancel Reservation</h3>
             <p style={{ fontSize: '0.85rem', color: '#6b6560', marginBottom: '20px' }}>
-              Enter your Reference Code and Email address to cancel your appointment and release the time slot.
+              Enter your Reference Code and Email address to cancel your appointment. Online cancellation is available up to 24 hours before your appointment; within 24 hours, please call <a href="tel:2129496693">(212) 949-6693</a>.
             </p>
 
             {cancelFeedback && (
@@ -1041,7 +1041,8 @@ export default function App() {
                   type="text"
                   id="cancelCode"
                   className="form-input"
-                  placeholder="e.g. X7K9A2"
+                  placeholder="e.g. A1B2C3D4E5"
+                  maxLength={10}
                   value={cancelCodeInput}
                   onChange={(e) => setCancelCodeInput(e.target.value)}
                   required
