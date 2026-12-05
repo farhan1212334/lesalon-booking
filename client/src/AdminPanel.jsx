@@ -765,21 +765,49 @@ export default function AdminPanel() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showClearConfirm, clearingAppointments]);
 
+  // Every time the Admin panel opens (first visit, page refresh, or returning
+  // from another tab) end any existing session so the PIN is always required.
   useEffect(() => {
     let active = true;
-    adminRequest('/api/admin-session')
-      .then((result) => {
-        if (!active) return;
-        setConfigured(result.configured);
-        setAuthState(result.authenticated ? 'authenticated' : 'signed-out');
+    adminRequest('/api/admin-logout', { method: 'POST', body: '{}' })
+      .catch(() => {
+        // The sign-in form is shown either way; a stale session cannot be reused
+        // because the panel never trusts it.
       })
-      .catch((error) => {
-        if (active) {
-          setAuthError(error.message);
-          setAuthState('signed-out');
-        }
+      .then(() => adminRequest('/api/admin-session'))
+      .then((result) => {
+        if (active) setConfigured(result.configured);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setAuthState('signed-out');
       });
     return () => { active = false; };
+  }, []);
+
+  // End the server session when the page is refreshed or closed, and require the
+  // PIN again if the browser restores this page from its back/forward cache.
+  useEffect(() => {
+    const endSession = () => {
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon('/api/admin-logout');
+      } else {
+        fetch('/api/admin-logout', { method: 'POST', credentials: 'same-origin', keepalive: true }).catch(() => {});
+      }
+    };
+    const handlePageShow = (event) => {
+      if (event.persisted) {
+        setAppointments([]);
+        setAdminSection('appointments');
+        setAuthState('signed-out');
+      }
+    };
+    window.addEventListener('pagehide', endSession);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener('pagehide', endSession);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
   }, []);
 
   useEffect(() => {
