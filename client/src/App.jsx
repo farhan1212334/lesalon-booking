@@ -291,6 +291,7 @@ export default function App() {
 
   // Guest Contact & Form State
   const [guest, setGuest] = useState({ fullName: '', email: '', phone: '', notes: '' });
+  const [honeypot, setHoneypot] = useState('');
   const [policyAccepted, setPolicyAccepted] = useState(false);
   const [validationError, setValidationError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -376,6 +377,7 @@ export default function App() {
           date: selectedDate,
           startTime: selectedSlotObj.start,
           acceptedPolicies: policyAccepted,
+          website: honeypot,
         }),
       });
       const appointment = result.appointment;
@@ -901,6 +903,18 @@ export default function App() {
 
                   <div className="card-box">
                     <div className="card-box-header">Guest Contact Details</div>
+                    <div className="hp-field" aria-hidden="true">
+                      <label htmlFor="website">Leave this field empty</label>
+                      <input
+                        type="text"
+                        id="website"
+                        name="website"
+                        tabIndex={-1}
+                        autoComplete="off"
+                        value={honeypot}
+                        onChange={(e) => setHoneypot(e.target.value)}
+                      />
+                    </div>
                     <div className="form-field">
                       <label className="form-label" htmlFor="fullName">Full Name *</label>
                       <input

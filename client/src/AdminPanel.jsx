@@ -462,9 +462,9 @@ function ServiceManagementView() {
       duration: Number(form.duration),
     };
     try {
-      await adminRequest(editingId ? `/api/admin-services/${editingId}` : '/api/admin-services', {
+      await adminRequest(editingId ? '/api/admin-service-update' : '/api/admin-services', {
         method: editingId ? 'PUT' : 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify(editingId ? { ...payload, id: editingId } : payload),
       });
       setFeedback(editingId
         ? 'Service updated. The change applies to new bookings; existing appointments keep their saved details.'
@@ -485,7 +485,10 @@ function ServiceManagementView() {
     setError('');
     setFeedback('');
     try {
-      await adminRequest(`/api/admin-services/${service.id}/archive`, { method: 'PATCH' });
+      await adminRequest('/api/admin-service-archive', {
+        method: 'PATCH',
+        body: JSON.stringify({ id: service.id }),
+      });
       setFeedback('Service archived. Existing appointments keep their saved details.');
       if (editingId === service.id) resetForm();
       setReloadKey((key) => key + 1);

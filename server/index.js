@@ -16,6 +16,7 @@ const ADMIN_SESSION_DURATION_MS = 8 * 60 * 60 * 1000;
 const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const ADMIN_LOGIN_MAX_FAILURES = 5;
 const APPOINTMENT_REMINDER_LOCK_KEY = 1280267665;
+const DATABASE_INIT_LOCK_KEY = 1280267666;
 const CUSTOMER_CANCELLATION_NOTICE_MINUTES = 24 * 60;
 const SALON_PHONE = '(212) 949-6693';
 const SALON_ADDRESS = '310 East 44th St. (between 1st and 2nd Avenue), New York, NY 10017';
@@ -44,7 +45,45 @@ const SERVICE_SEEDS = [
   { id: 15, name: 'Keratin Protein Treatment', category: 'Specialized Consultations', price: null, priceSuffix: 'upon consultation', duration: 120 },
 ];
 
+app.disable('x-powered-by');
+
+// Baseline security headers for every API response.
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  next();
+});
+
 app.use(express.json({ limit: '20kb' }));
+
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((origin) => origin.trim().toLowerCase())
+  .filter(Boolean);
+
+// Reject state-changing requests sent by other websites (cross-site request
+// forgery and form spam). Same-site requests from the booking page pass.
+app.use('/api', (req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  const origin = req.headers.origin;
+  if (!origin) return next();
+  let originHost;
+  try {
+    originHost = new URL(origin).host.toLowerCase();
+  } catch {
+    return res.status(403).json({ error: 'This request is not allowed.' });
+  }
+  const requestHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (originHost === requestHost || ALLOWED_ORIGINS.includes(origin.toLowerCase())) return next();
+  console.warn(`Blocked cross-site ${req.method} ${req.path} from origin ${origin}.`);
+  return res.status(403).json({ error: 'This request is not allowed.' });
+});
 
 if (!process.env.DATABASE_URL) {
   throw new Error('DATABASE_URL is required. The API will not start without its database.');
@@ -477,6 +516,54 @@ function getAdminClientKey(req) {
   return crypto.createHash('sha256').update(address).digest('hex');
 }
 
+// Fixed-window rate limiter stored in PostgreSQL so it works across every
+// serverless instance. If the limiter itself fails, the request is allowed so
+// customers are never blocked by a limiter problem.
+function rateLimit(scope, maxRequests, windowSeconds, message) {
+  return async (req, res, next) => {
+    const bucketKey = crypto.createHash('sha256')
+      .update(`${scope}:${getAdminClientKey(req)}`)
+      .digest('hex');
+    try {
+      const result = await pool.query(
+        `INSERT INTO api_rate_limits (bucket_key, request_count, window_started_at)
+         VALUES ($1, 1, NOW())
+         ON CONFLICT (bucket_key) DO UPDATE SET
+           request_count = CASE
+             WHEN api_rate_limits.window_started_at <= NOW() - make_interval(secs => $2)
+             THEN 1 ELSE api_rate_limits.request_count + 1 END,
+           window_started_at = CASE
+             WHEN api_rate_limits.window_started_at <= NOW() - make_interval(secs => $2)
+             THEN NOW() ELSE api_rate_limits.window_started_at END
+         RETURNING request_count,
+           GREATEST(1, CEIL(EXTRACT(EPOCH FROM (window_started_at + make_interval(secs => $2) - NOW()))))::INTEGER AS retry_after;`,
+        [bucketKey, windowSeconds]
+      );
+      const { request_count: count, retry_after: retryAfter } = result.rows[0];
+      if (count > maxRequests) {
+        res.setHeader('Retry-After', String(retryAfter));
+        return res.status(429).json({ error: message });
+      }
+    } catch (error) {
+      console.error(`Rate limiter (${scope}) failed; allowing request:`, error.message);
+    }
+    return next();
+  };
+}
+
+const bookingRateLimit = rateLimit(
+  'booking', 20, 60 * 60,
+  'Too many booking attempts from this connection. Please wait a while or call the salon at (212) 949-6693.'
+);
+const cancelRateLimit = rateLimit(
+  'cancel', 10, 15 * 60,
+  'Too many cancellation attempts. Please wait 15 minutes or call the salon at (212) 949-6693.'
+);
+const availabilityRateLimit = rateLimit(
+  'availability', 180, 60,
+  'Too many availability requests. Please wait a minute and try again.'
+);
+
 async function requireAdmin(req, res, next) {
   res.setHeader('Cache-Control', 'no-store');
   if (!getAdminPin()) {
@@ -512,7 +599,28 @@ function sendAdminSessionCookie(req, res, token) {
 }
 
 async function initializeDatabase() {
-  await pool.query(`
+  const client = await pool.connect();
+  try {
+    // Serialize schema setup so several serverless instances starting at the
+    // same time cannot run the CREATE/ALTER statements concurrently. A
+    // transaction-level lock is used so it is safe with Neon's pooled
+    // (PgBouncer) connection strings.
+    await client.query('BEGIN');
+    try {
+      await client.query('SELECT pg_advisory_xact_lock($1);', [DATABASE_INIT_LOCK_KEY]);
+      await runDatabaseSetup(client);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    }
+  } finally {
+    client.release();
+  }
+}
+
+async function runDatabaseSetup(db) {
+  await db.query(`
     CREATE TABLE IF NOT EXISTS booking_appointments (
       id BIGSERIAL PRIMARY KEY,
       reference_code VARCHAR(16) NOT NULL UNIQUE,
@@ -579,6 +687,34 @@ async function initializeDatabase() {
     );
     CREATE INDEX IF NOT EXISTS admin_sessions_expires_at_idx
       ON admin_sessions (expires_at);
+    CREATE INDEX IF NOT EXISTS booking_appointments_email_idx
+      ON booking_appointments (LOWER(email));
+    CREATE TABLE IF NOT EXISTS api_rate_limits (
+      bucket_key CHAR(64) PRIMARY KEY,
+      request_count INTEGER NOT NULL DEFAULT 1,
+      window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  // Database-level guarantee that two confirmed appointments can never overlap,
+  // even under simultaneous requests. Skipped with a warning (instead of taking
+  // the API down) if the extension is unavailable or old data already overlaps.
+  await db.query(`
+    DO $$
+    BEGIN
+      CREATE EXTENSION IF NOT EXISTS btree_gist;
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'booking_appointments_no_overlap'
+      ) THEN
+        ALTER TABLE booking_appointments
+          ADD CONSTRAINT booking_appointments_no_overlap
+          EXCLUDE USING gist (
+            appointment_date WITH =,
+            int4range(start_minute, end_minute) WITH &&
+          ) WHERE (status = 'confirmed');
+      END IF;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'Appointment overlap constraint was not added: %', SQLERRM;
+    END $$;
   `);
   const seedValues = [];
   const seedRows = SERVICE_SEEDS.map((service, index) => {
@@ -593,13 +729,13 @@ async function initializeDatabase() {
     );
     return `($${firstParameter}, $${firstParameter + 1}, $${firstParameter + 2}, $${firstParameter + 3}, $${firstParameter + 4}, $${firstParameter + 5})`;
   });
-  await pool.query(
+  await db.query(
     `INSERT INTO booking_services (id, name, category, price, price_suffix, duration_minutes)
      VALUES ${seedRows.join(', ')}
      ON CONFLICT (id) DO NOTHING;`,
     seedValues
   );
-  await pool.query(
+  await db.query(
     `SELECT setval(
       pg_get_serial_sequence('booking_services', 'id'),
       GREATEST(COALESCE((SELECT MAX(id) FROM booking_services), 1), 1),
@@ -829,8 +965,15 @@ app.post(['/api/admin/services', '/api/admin-services'], requireAdmin, async (re
   }
 });
 
-app.put(['/api/admin/services/:id', '/api/admin-services/:id'], requireAdmin, async (req, res) => {
-  const serviceId = req.params.id;
+// Vercel's catch-all function only serves single-segment /api paths, so the
+// flat /api/admin-service-update and /api/admin-service-archive routes (with
+// the id in the JSON body) are the ones used in production.
+function getServiceId(req) {
+  return String(req.params.id ?? req.body?.id ?? '');
+}
+
+app.put(['/api/admin/services/:id', '/api/admin-services/:id', '/api/admin-service-update'], requireAdmin, async (req, res) => {
+  const serviceId = getServiceId(req);
   if (!/^\d+$/.test(serviceId) || !Number.isSafeInteger(Number(serviceId))) {
     return res.status(400).json({ error: 'Choose a valid service.' });
   }
@@ -855,8 +998,8 @@ app.put(['/api/admin/services/:id', '/api/admin-services/:id'], requireAdmin, as
   }
 });
 
-app.patch(['/api/admin/services/:id/archive', '/api/admin-services/:id/archive'], requireAdmin, async (req, res) => {
-  const serviceId = req.params.id;
+app.patch(['/api/admin/services/:id/archive', '/api/admin-services/:id/archive', '/api/admin-service-archive'], requireAdmin, async (req, res) => {
+  const serviceId = getServiceId(req);
   if (!/^\d+$/.test(serviceId) || !Number.isSafeInteger(Number(serviceId))) {
     return res.status(400).json({ error: 'Choose a valid service.' });
   }
@@ -1099,11 +1242,15 @@ async function availabilityHandler(req, res) {
   }
 }
 
-app.get('/api/availability', availabilityHandler);
-app.get('/api/booked-slots', availabilityHandler);
+app.get('/api/availability', availabilityRateLimit, availabilityHandler);
+app.get('/api/booked-slots', availabilityRateLimit, availabilityHandler);
 
-app.post('/api/appointments', async (req, res) => {
+app.post('/api/appointments', bookingRateLimit, async (req, res) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
+  // Hidden "website" field is invisible to people; bots that fill it are rejected.
+  if (typeof body.website === 'string' && body.website.trim() !== '') {
+    return res.status(400).json({ error: 'The booking could not be completed. Please try again.' });
+  }
   const guest = normalizeGuest(body);
   if (guest.error) return res.status(400).json({ error: guest.error });
   if (body.acceptedPolicies !== true) {
@@ -1165,13 +1312,16 @@ app.post('/api/appointments', async (req, res) => {
     }
     const assignedStylistId = candidates[0];
 
-    const referenceCode = crypto.randomBytes(5).toString('hex').toUpperCase();
-    const inserted = await client.query(
+    let inserted;
+    for (let attempt = 0; attempt < 5 && !inserted?.rowCount; attempt += 1) {
+      const referenceCode = crypto.randomBytes(5).toString('hex').toUpperCase();
+      inserted = await client.query(
       `INSERT INTO booking_appointments
         (reference_code, full_name, email, phone, notes, service_ids, service_names,
          starting_price, consultation_required, duration_minutes, stylist_id,
          appointment_date, start_minute, end_minute)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+       ON CONFLICT (reference_code) DO NOTHING
        RETURNING *;`,
       [
         referenceCode,
@@ -1189,8 +1339,14 @@ app.post('/api/appointments', async (req, res) => {
         startMinute,
         endMinute,
       ]
-    );
+      );
+    }
+    if (!inserted?.rowCount) throw new Error('Could not generate a unique reference code.');
     await client.query('COMMIT');
+    // Return the database connection before sending emails so other requests
+    // are not kept waiting on Brevo.
+    client.release();
+    client = undefined;
 
     const appointment = formatAppointment(inserted.rows[0]);
     const emailStatus = await sendBookingEmails(appointment);
@@ -1200,10 +1356,15 @@ app.post('/api/appointments', async (req, res) => {
       emailStatus,
     });
   } catch (error) {
-    try {
-      await client.query('ROLLBACK');
-    } catch (rollbackError) {
-      console.error('Booking transaction rollback failed:', rollbackError.message);
+    if (client) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('Booking transaction rollback failed:', rollbackError.message);
+      }
+    }
+    if (error.code === '23P01') {
+      return res.status(409).json({ error: 'That time was just booked. Please choose another available time.' });
     }
     console.error('Appointment creation failed:', error.message);
     return res.status(500).json({ error: 'The booking could not be completed. Please try again.' });
@@ -1303,7 +1464,7 @@ app.post(['/api/admin/appointments/:id/cancel', '/api/admin-cancel'], requireAdm
   }
 });
 
-app.get('/api/cron/appointment-reminders', async (req, res) => {
+app.get(['/api/cron/appointment-reminders', '/api/cron-appointment-reminders'], async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const expectedSecret = process.env.CRON_SECRET;
   if (!expectedSecret) {
@@ -1334,6 +1495,8 @@ app.get('/api/cron/appointment-reminders', async (req, res) => {
     }
 
     const completedCount = await markElapsedAppointmentsCompleted(client);
+    await client.query("DELETE FROM api_rate_limits WHERE window_started_at < NOW() - INTERVAL '1 day';");
+    await client.query('DELETE FROM admin_sessions WHERE expires_at < NOW();');
 
     const due = await client.query(
       `SELECT * FROM booking_appointments
@@ -1387,7 +1550,7 @@ app.get('/api/cron/appointment-reminders', async (req, res) => {
   }
 });
 
-app.post('/api/cancel', async (req, res) => {
+app.post('/api/cancel', cancelRateLimit, async (req, res) => {
   const referenceCode = typeof req.body?.referenceCode === 'string'
     ? req.body.referenceCode.trim().toUpperCase()
     : '';

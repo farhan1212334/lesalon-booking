@@ -64,6 +64,25 @@ and completed appointments do not block availability. Booking requests for the
 same date are serialized in PostgreSQL and checked against the same interval
 rule, so concurrent submissions cannot create overlapping appointments.
 
+## Security and concurrent requests
+
+- Security headers (HSTS, Content-Security-Policy, nosniff, referrer and
+  permissions policies) are set in `vercel.json` for the site and by Express
+  for the API. The booking page may be framed only by lesalonnyc.com.
+- State-changing API requests from other websites are rejected (Origin check).
+  Set `ALLOWED_ORIGINS` (comma-separated, optional) to allow extra origins.
+- PostgreSQL-backed rate limits apply across all serverless instances:
+  20 bookings per hour, 10 cancellation attempts per 15 minutes, and 180
+  availability checks per minute per connection. Admin PIN sign-in keeps its
+  own lockout (5 failures, 15 minutes).
+- A hidden form field rejects simple spam bots.
+- Overlapping confirmed appointments are blocked by a PostgreSQL exclusion
+  constraint (`btree_gist`) in addition to the per-date booking lock. Schema
+  setup is serialized with a transaction-level advisory lock, so simultaneous
+  cold starts are safe with Neon pooled connection strings.
+- For many simultaneous visitors, use Neon's **pooled** connection string
+  (host contains `-pooler`) as `DATABASE_URL`.
+
 ## Local development
 
 Start the API from `server` with `npm start`, then start the client from `client` with `npm run dev`. Vite proxies `/api` requests to `http://localhost:5000`. Configure the backend environment as described in `server/.env.example`.
