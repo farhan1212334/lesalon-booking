@@ -190,11 +190,23 @@ export default function App() {
     return () => window.clearTimeout(timeoutId);
   }, [showIntroAnimation]);
 
+  // Reload the service menu whenever the visitor returns to the browser tab, so
+  // price or menu changes saved in Admin show up without a manual refresh.
   useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') setServicesReloadKey((key) => key + 1);
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, []);
+
+  // Fetch the latest service menu each time the Book Service tab is opened.
+  useEffect(() => {
+    if (activeTab !== 'book') return undefined;
     const controller = new AbortController();
     setServicesLoading(true);
     setServicesError('');
-    apiRequest('/api/services', { signal: controller.signal })
+    apiRequest('/api/services', { signal: controller.signal, cache: 'no-store' })
       .then((result) => {
         setServices(result.services);
         setCategoryFilter((current) =>
@@ -214,7 +226,7 @@ export default function App() {
         if (!controller.signal.aborted) setServicesLoading(false);
       });
     return () => controller.abort();
-  }, [servicesReloadKey]);
+  }, [servicesReloadKey, activeTab]);
   
   // Calculate Cumulative Totals
   const totalDuration = selectedServices.reduce((sum, s) => sum + s.duration, 0);
