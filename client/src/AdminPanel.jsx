@@ -409,6 +409,7 @@ function ServiceManagementView() {
     priceSuffix: '',
     duration: '60',
     active: true,
+    description: '',
   });
 
   useEffect(() => {
@@ -436,6 +437,7 @@ function ServiceManagementView() {
       priceSuffix: '',
       duration: '60',
       active: true,
+      description: '',
     });
   };
 
@@ -448,6 +450,7 @@ function ServiceManagementView() {
       price: service.price === null ? '' : String(service.price),
       priceSuffix: service.priceSuffix,
       duration: String(service.duration),
+      description: service.description || '',
       active: service.active,
     });
   };
@@ -566,6 +569,20 @@ function ServiceManagementView() {
                 required
               />
             </div>
+            <div className="form-field admin-service-description-field">
+              <label className="form-label" htmlFor="serviceDescription">
+                Description for customers (optional, {form.description.length}/300)
+              </label>
+              <textarea
+                id="serviceDescription"
+                className="form-textarea"
+                maxLength={300}
+                rows={2}
+                placeholder="One or two lines about what this service does and who it is for"
+                value={form.description}
+                onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))}
+              />
+            </div>
           </div>
           {editingId && (
             <label className="admin-service-active">
@@ -608,6 +625,7 @@ function ServiceManagementView() {
                   </span>
                 </div>
                 <p>{service.category}</p>
+                {service.description && <p className="admin-service-description">{service.description}</p>}
                 <p>
                   {service.price === null ? 'Upon consultation' : `$${service.price}${service.priceSuffix ? ` ${service.priceSuffix}` : ''}`}
                   {' · '}

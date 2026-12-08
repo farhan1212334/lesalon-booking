@@ -1925,3 +1925,22 @@ body {
   color: #b45309;
   line-height: 1.2;
 }
+
+/* Optional one- or two-line service description */
+.service-description {
+  display: block;
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--body-muted);
+  max-width: 62ch;
+}
+
+.admin-service-description-field {
+  grid-column: 1 / -1;
+}
+
+.admin-service-description {
+  font-size: 0.82rem;
+  font-style: italic;
+}

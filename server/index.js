@@ -492,6 +492,7 @@ function formatService(row) {
     priceSuffix: row.price_suffix,
     duration: row.duration_minutes,
     active: row.active,
+    description: row.description || '',
   };
 }
 
@@ -516,6 +517,14 @@ function normalizeService(body) {
   if (!Number.isInteger(duration) || duration < 15 || duration > 600) {
     return { error: 'Service duration must be from 15 to 600 minutes.' };
   }
+  // Description is optional; null means "not sent" so an update keeps the
+  // existing description.
+  const description = typeof body.description === 'string'
+    ? body.description.trim().replace(/\s+/g, ' ')
+    : null;
+  if (description !== null && description.length > 300) {
+    return { error: 'Service description must be 300 characters or fewer.' };
+  }
   return {
     value: {
       name,
@@ -523,6 +532,7 @@ function normalizeService(body) {
       price,
       priceSuffix,
       duration,
+      description,
     },
   };
 }
@@ -728,6 +738,12 @@ async function runDatabaseSetup(db) {
       ON admin_sessions (expires_at);
     CREATE INDEX IF NOT EXISTS booking_appointments_email_idx
       ON booking_appointments (LOWER(email));
+    ALTER TABLE booking_services
+      ADD COLUMN IF NOT EXISTS description VARCHAR(300) NOT NULL DEFAULT '';
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      id VARCHAR(100) PRIMARY KEY,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
     CREATE TABLE IF NOT EXISTS api_rate_limits (
       bucket_key CHAR(64) PRIMARY KEY,
       request_count INTEGER NOT NULL DEFAULT 1,
@@ -781,7 +797,72 @@ async function runDatabaseSetup(db) {
       EXISTS (SELECT 1 FROM booking_services)
     );`
   );
+  await applyServiceMigrations(db);
   console.log('Connected to PostgreSQL; booking table is ready.');
+}
+
+// One-time catalog additions. Each runs exactly once per database (tracked in
+// schema_migrations), so later edits, renames, or archives made in Admin are
+// never overwritten. A service whose name already exists is not added again.
+const SERVICE_MIGRATIONS = [
+  {
+    id: '2026-12-organic-colour-systems-treatments',
+    services: [
+      {
+        name: 'Soothe Plus Treatment',
+        category: 'Shampoo & Conditioning Treatments',
+        price: 35,
+        priceSuffix: '',
+        duration: 30,
+        description: 'A cooling, soothing spray-on scalp treatment that calms irritation and inflammation. Ideal for sensitive, itchy, or irritated scalps; naturally preserved and fragrance-free.',
+      },
+      {
+        name: 'Power Build Treatment',
+        category: 'Shampoo & Conditioning Treatments',
+        price: 35,
+        priceSuffix: '',
+        duration: 30,
+        description: 'An intensive volumizing treatment that lifts fine, limp, colored, or bleached hair. Applied under gentle heat for fuller, stronger-looking hair.',
+      },
+      {
+        name: 'Power Build Revamp',
+        category: 'Shampoo & Conditioning Treatments',
+        price: 35,
+        priceSuffix: '',
+        duration: 30,
+        description: 'A highly concentrated strengthening treatment for chemically damaged, weak, fine, or limp hair that helps reduce breakage.',
+      },
+      {
+        name: 'Status Quo Protect Treatment',
+        category: 'Shampoo & Conditioning Treatments',
+        price: 40,
+        priceSuffix: '',
+        duration: 30,
+        description: "A protein and moisture treatment that maintains hair's natural balance and shields it from UV, sun, sea, chlorine, humidity, and pollution.",
+      },
+    ],
+  },
+];
+
+async function applyServiceMigrations(db) {
+  for (const migration of SERVICE_MIGRATIONS) {
+    const claimed = await db.query(
+      'INSERT INTO schema_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING RETURNING id;',
+      [migration.id]
+    );
+    if (claimed.rowCount === 0) continue;
+    for (const service of migration.services) {
+      await db.query(
+        `INSERT INTO booking_services (name, category, price, price_suffix, duration_minutes, description)
+         SELECT $1::VARCHAR, $2::VARCHAR, $3::NUMERIC, $4::VARCHAR, $5::INTEGER, $6::VARCHAR
+         WHERE NOT EXISTS (
+           SELECT 1 FROM booking_services WHERE LOWER(name) = LOWER($1::VARCHAR)
+         );`,
+        [service.name, service.category, service.price, service.priceSuffix, service.duration, service.description]
+      );
+    }
+    console.info(`Applied service catalog migration ${migration.id}.`);
+  }
 }
 
 let databaseInitialization;
@@ -959,7 +1040,7 @@ app.get('/api/services', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const result = await pool.query(
-      `SELECT id, name, category, price, price_suffix, duration_minutes, active
+      `SELECT id, name, category, price, price_suffix, duration_minutes, active, description
        FROM booking_services
        WHERE active = TRUE
        ORDER BY id;`
@@ -975,7 +1056,7 @@ app.get(['/api/admin/services', '/api/admin-services'], requireAdmin, async (_re
   res.setHeader('Cache-Control', 'no-store');
   try {
     const result = await pool.query(
-      `SELECT id, name, category, price, price_suffix, duration_minutes, active
+      `SELECT id, name, category, price, price_suffix, duration_minutes, active, description
        FROM booking_services
        ORDER BY active DESC, category, name, id;`
     );
@@ -990,12 +1071,12 @@ app.post(['/api/admin/services', '/api/admin-services'], requireAdmin, async (re
   const normalized = normalizeService(req.body || {});
   if (normalized.error) return res.status(400).json({ error: normalized.error });
   try {
-    const { name, category, price, priceSuffix, duration } = normalized.value;
+    const { name, category, price, priceSuffix, duration, description } = normalized.value;
     const result = await pool.query(
-      `INSERT INTO booking_services (name, category, price, price_suffix, duration_minutes)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, name, category, price, price_suffix, duration_minutes, active;`,
-      [name, category, price, priceSuffix, duration]
+      `INSERT INTO booking_services (name, category, price, price_suffix, duration_minutes, description)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, name, category, price, price_suffix, duration_minutes, active, description;`,
+      [name, category, price, priceSuffix, duration, description || '']
     );
     return res.status(201).json({ service: formatService(result.rows[0]) });
   } catch (error) {
@@ -1020,14 +1101,15 @@ app.put(['/api/admin/services/:id', '/api/admin-services/:id', '/api/admin-servi
   if (normalized.error) return res.status(400).json({ error: normalized.error });
   const active = typeof req.body.active === 'boolean' ? req.body.active : true;
   try {
-    const { name, category, price, priceSuffix, duration } = normalized.value;
+    const { name, category, price, priceSuffix, duration, description } = normalized.value;
     const result = await pool.query(
       `UPDATE booking_services
        SET name = $2, category = $3, price = $4, price_suffix = $5,
-           duration_minutes = $6, active = $7, updated_at = NOW()
+           duration_minutes = $6, active = $7,
+           description = COALESCE($8, description), updated_at = NOW()
        WHERE id = $1
-       RETURNING id, name, category, price, price_suffix, duration_minutes, active;`,
-      [serviceId, name, category, price, priceSuffix, duration, active]
+       RETURNING id, name, category, price, price_suffix, duration_minutes, active, description;`,
+      [serviceId, name, category, price, priceSuffix, duration, active, description]
     );
     if (result.rowCount === 0) return res.status(404).json({ error: 'That service was not found.' });
     return res.status(200).json({ service: formatService(result.rows[0]) });
@@ -1047,7 +1129,7 @@ app.patch(['/api/admin/services/:id/archive', '/api/admin-services/:id/archive',
       `UPDATE booking_services
        SET active = FALSE, updated_at = NOW()
        WHERE id = $1 AND active = TRUE
-       RETURNING id, name, category, price, price_suffix, duration_minutes, active;`,
+       RETURNING id, name, category, price, price_suffix, duration_minutes, active, description;`,
       [serviceId]
     );
     if (result.rowCount === 0) return res.status(404).json({ error: 'That active service was not found.' });
@@ -1327,7 +1409,7 @@ app.post('/api/appointments', bookingRateLimit, async (req, res) => {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1), 0);', [date]);
     const catalogResult = await client.query(
-      `      SELECT id, name, category, price, price_suffix, duration_minutes, active
+      `      SELECT id, name, category, price, price_suffix, duration_minutes, active, description
       FROM booking_services
       WHERE active = TRUE AND id = ANY($1::INTEGER[])
       FOR SHARE;`,

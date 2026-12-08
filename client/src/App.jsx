@@ -750,6 +750,9 @@ export default function App() {
                       <div key={service.id} className={`service-card ${isSelected ? 'selected' : ''}`}>
                         <div className="service-details">
                           <span className="service-title">{service.name}</span>
+                          {service.description && (
+                            <span className="service-description">{service.description}</span>
+                          )}
                           <span className="service-sub">⏱ {service.duration} Mins • {service.category}</span>
                         </div>
                         <div className="service-action">
