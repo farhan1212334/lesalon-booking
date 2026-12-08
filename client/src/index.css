@@ -1944,3 +1944,118 @@ body {
   font-size: 0.82rem;
   font-style: italic;
 }
+
+/* Recommended add-on treatments (shown after a service is selected) */
+.addon-panel {
+  background: var(--gold-light);
+  border: 1.5px solid var(--gold-border);
+  border-radius: var(--radius-md);
+  padding: 18px;
+  margin-bottom: 18px;
+  scroll-margin-top: 110px;
+}
+
+.addon-header h3 {
+  font-size: 1.15rem;
+  margin: 8px 0 4px;
+  color: var(--dark-charcoal);
+}
+
+.addon-header p {
+  font-size: 0.85rem;
+  color: var(--body-muted);
+  margin-bottom: 14px;
+}
+
+.addon-badge {
+  display: inline-block;
+  background: var(--gold-primary);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.addon-list {
+  display: grid;
+  gap: 10px;
+}
+
+.addon-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  background: var(--card-bg);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+}
+
+.addon-card.selected {
+  border-color: var(--gold-primary);
+  box-shadow: 0 0 0 1px var(--gold-primary);
+}
+
+.addon-details {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.addon-name {
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--dark-charcoal);
+}
+
+.addon-description {
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--body-muted);
+}
+
+.addon-meta {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--gold-hover);
+}
+
+.addon-card .select-btn {
+  flex-shrink: 0;
+}
+
+.addon-reminder {
+  background: #fffbeb;
+  border: 1.5px solid #f59e0b;
+  border-radius: var(--radius-md);
+  padding: 16px;
+  margin-top: 16px;
+}
+
+.addon-reminder p {
+  font-size: 0.9rem;
+  color: var(--dark-charcoal);
+  margin-bottom: 12px;
+}
+
+.addon-reminder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.addon-reminder-actions button {
+  flex: 1 1 200px;
+}
+
+@media (max-width: 600px) {
+  .addon-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

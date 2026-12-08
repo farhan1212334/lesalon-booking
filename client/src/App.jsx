@@ -99,8 +99,9 @@ const STYLISTS_DATA = [
   { id: 'ashraf', name: 'Ashraf', title: 'Master Stylist & Founder' }
 ];
 
-// Service categories shown first on the booking menu.
-const FEATURED_CATEGORIES = ['Shampoo & Conditioning Treatments'];
+// Treatments in this category are recommended as add-ons whenever a customer
+// selects any other service.
+const ADD_ON_CATEGORY = 'Shampoo & Conditioning Treatments';
 
 const COLOR_PRODUCT_FREE_FROM = [
   'NO AMMONIA',
@@ -332,20 +333,32 @@ export default function App() {
   const [cancelFeedback, setCancelFeedback] = useState(null);
   const [isCanceling, setIsCanceling] = useState(false);
 
-  // Featured categories are listed first (in this order) in the category pills
-  // and at the top of the "All" view; every other service keeps its usual order.
-  const featuredRank = (category) => {
-    const rank = FEATURED_CATEGORIES.indexOf(category);
-    return rank === -1 ? FEATURED_CATEGORIES.length : rank;
-  };
-  const orderedServices = [...services].sort(
-    (left, right) => featuredRank(left.category) - featuredRank(right.category)
-  );
-  const categories = ['All', ...new Set(orderedServices.map((service) => service.category))];
+  const categories = ['All', ...new Set(services.map((service) => service.category))];
 
   const filteredServices = categoryFilter === 'All'
-    ? orderedServices
+    ? services
     : services.filter(s => s.category === categoryFilter);
+
+  // Recommended add-on treatments: shown once the customer picks any other service.
+  const [showAddOnReminder, setShowAddOnReminder] = useState(false);
+  const addOnTreatments = services.filter((service) => service.category === ADD_ON_CATEGORY);
+  const hasBaseService = selectedServices.some((service) => service.category !== ADD_ON_CATEGORY);
+  const hasAddOnTreatment = selectedServices.some((service) => service.category === ADD_ON_CATEGORY);
+  const showAddOnPanel = hasBaseService && addOnTreatments.length > 0;
+
+  const continueFromServices = () => {
+    if (showAddOnPanel && !hasAddOnTreatment && !showAddOnReminder) {
+      setShowAddOnReminder(true);
+      return;
+    }
+    setShowAddOnReminder(false);
+    setStep(2);
+  };
+
+  const scrollToAddOns = () => {
+    setShowAddOnReminder(false);
+    document.getElementById('addOnPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   // Toggle Service Selection (Multi-select)
   const toggleService = (service) => {
@@ -495,6 +508,7 @@ export default function App() {
     setValidationError('');
     setTouchedFields({});
     setServerFieldErrors({});
+    setShowAddOnReminder(false);
   };
 
   const handlePrimaryTabChange = async (nextTab) => {
@@ -726,6 +740,47 @@ export default function App() {
                     )}
                   </div>
 
+                  {showAddOnPanel && (
+                    <section className="addon-panel" id="addOnPanel" aria-labelledby="addOnTitle">
+                      <div className="addon-header">
+                        <span className="addon-badge">Recommended Add-Ons</span>
+                        <h3 id="addOnTitle" className="font-serif">Complete your service with a treatment</h3>
+                        <p>
+                          Pair your service with one of our organic Shampoo &amp; Conditioning
+                          treatments for healthier, stronger, better-protected hair.
+                        </p>
+                      </div>
+                      <div className="addon-list">
+                        {addOnTreatments.map((treatment) => {
+                          const isAdded = selectedServices.some((s) => s.id === treatment.id);
+                          return (
+                            <div key={treatment.id} className={`addon-card ${isAdded ? 'selected' : ''}`}>
+                              <div className="addon-details">
+                                <span className="addon-name">{treatment.name}</span>
+                                {treatment.description && (
+                                  <span className="addon-description">{treatment.description}</span>
+                                )}
+                                <span className="addon-meta">
+                                  ⏱ +{treatment.duration} Mins
+                                  {treatment.price !== null ? ` • $${treatment.price}` : ''}
+                                  {treatment.priceSuffix ? ` ${treatment.priceSuffix}` : ''}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                className={`select-btn ${isAdded ? 'selected' : ''}`}
+                                aria-pressed={isAdded}
+                                onClick={() => toggleService(treatment)}
+                              >
+                                {isAdded ? '✓ Added' : '+ Add'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
                   {servicesError && (
                     <div className="status-alert alert-warning" role="alert">
                       {servicesError}
@@ -783,12 +838,29 @@ export default function App() {
                     );
                   })}
 
+                  {showAddOnReminder && showAddOnPanel && !hasAddOnTreatment && (
+                    <div className="addon-reminder" role="alertdialog" aria-labelledby="addOnReminderTitle">
+                      <p id="addOnReminderTitle">
+                        <strong>Don't miss your treatment!</strong> Our Shampoo &amp; Conditioning
+                        treatments are recommended with your service. Would you like to add one?
+                      </p>
+                      <div className="addon-reminder-actions">
+                        <button type="button" className="btn-primary" onClick={scrollToAddOns}>
+                          Choose a treatment
+                        </button>
+                        <button type="button" className="btn-secondary" onClick={continueFromServices}>
+                          Continue without a treatment
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="action-row">
                     <button
                       type="button"
                       className="btn-primary"
                       disabled={selectedServices.length === 0 || servicesLoading || Boolean(servicesError)}
-                      onClick={() => setStep(2)}
+                      onClick={continueFromServices}
                     >
                       {selectedServices.length === 0
                         ? 'Select at least 1 service to continue'
