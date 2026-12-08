@@ -842,6 +842,43 @@ const SERVICE_MIGRATIONS = [
       },
     ],
   },
+  {
+    // Corrected prices, clearer "what it does / hair type" descriptions, and
+    // the Aqua Boost Treatment.
+    id: '2026-12-treatment-prices-descriptions-aqua-boost',
+    updates: [
+      {
+        name: 'Soothe Plus Treatment',
+        price: 40,
+        description: 'Calms scalp irritation and inflammation with a cooling, soothing spray-on treatment. Best for sensitive, itchy, or irritated scalps; naturally preserved and fragrance-free.',
+      },
+      {
+        name: 'Power Build Treatment',
+        price: 35,
+        description: 'An intensive volumizing treatment that lifts and builds body, applied under gentle heat. Best for fine, limp, colored, or bleached hair.',
+      },
+      {
+        name: 'Power Build Revamp',
+        price: 35,
+        description: 'A highly concentrated treatment that strengthens hair and reduces breakage. Best for chemically damaged, weak, fine, or limp hair.',
+      },
+      {
+        name: 'Status Quo Protect Treatment',
+        price: 35,
+        description: "A protein and moisture treatment that keeps hair's natural balance and protects it from UV, sun, sea, chlorine, and humidity. Best for all hair types, especially hair exposed to sun or swimming.",
+      },
+    ],
+    services: [
+      {
+        name: 'Aqua Boost Treatment',
+        category: 'Shampoo & Conditioning Treatments',
+        price: 35,
+        priceSuffix: '',
+        duration: 30,
+        description: 'An intense moisturizing treatment with aloe vera, wheat protein, and vitamin B5 that revives dry hair and improves color retention. Best for dry, damaged, or colored hair that is low in moisture.',
+      },
+    ],
+  },
 ];
 
 async function applyServiceMigrations(db) {
@@ -851,7 +888,15 @@ async function applyServiceMigrations(db) {
       [migration.id]
     );
     if (claimed.rowCount === 0) continue;
-    for (const service of migration.services) {
+    for (const update of migration.updates || []) {
+      await db.query(
+        `UPDATE booking_services
+         SET price = $2::NUMERIC, description = $3::VARCHAR, updated_at = NOW()
+         WHERE LOWER(name) = LOWER($1::VARCHAR);`,
+        [update.name, update.price, update.description]
+      );
+    }
+    for (const service of migration.services || []) {
       await db.query(
         `INSERT INTO booking_services (name, category, price, price_suffix, duration_minutes, description)
          SELECT $1::VARCHAR, $2::VARCHAR, $3::NUMERIC, $4::VARCHAR, $5::INTEGER, $6::VARCHAR

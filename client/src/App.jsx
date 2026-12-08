@@ -99,6 +99,9 @@ const STYLISTS_DATA = [
   { id: 'ashraf', name: 'Ashraf', title: 'Master Stylist & Founder' }
 ];
 
+// Service categories shown first on the booking menu.
+const FEATURED_CATEGORIES = ['Shampoo & Conditioning Treatments'];
+
 const COLOR_PRODUCT_FREE_FROM = [
   'NO AMMONIA',
   'NO PARABENS',
@@ -329,10 +332,19 @@ export default function App() {
   const [cancelFeedback, setCancelFeedback] = useState(null);
   const [isCanceling, setIsCanceling] = useState(false);
 
-  const categories = ['All', ...new Set(services.map((service) => service.category))];
+  // Featured categories are listed first (in this order) in the category pills
+  // and at the top of the "All" view; every other service keeps its usual order.
+  const featuredRank = (category) => {
+    const rank = FEATURED_CATEGORIES.indexOf(category);
+    return rank === -1 ? FEATURED_CATEGORIES.length : rank;
+  };
+  const orderedServices = [...services].sort(
+    (left, right) => featuredRank(left.category) - featuredRank(right.category)
+  );
+  const categories = ['All', ...new Set(orderedServices.map((service) => service.category))];
 
-  const filteredServices = categoryFilter === 'All' 
-    ? services
+  const filteredServices = categoryFilter === 'All'
+    ? orderedServices
     : services.filter(s => s.category === categoryFilter);
 
   // Toggle Service Selection (Multi-select)
