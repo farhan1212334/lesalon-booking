@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import AdminPanel from './AdminPanel.jsx';
 import { validateEmail, validatePhone } from './contactValidation.js';
+import { getSalonHoliday } from './holidays.js';
 
 const SALON_TIME_ZONE = 'America/New_York';
 
@@ -130,6 +131,11 @@ function generateStartAndEndSlots(dateString, totalDurationMinutes) {
 
   if (dayOfWeek === 0) {
     return { closed: true, reason: 'Sunday Closed', slots: [] };
+  }
+
+  const holiday = getSalonHoliday(dateString);
+  if (holiday) {
+    return { closed: true, reason: 'Holiday Closed', holidayName: holiday.name, slots: [] };
   }
 
   const startHourMins = 10 * 60; // 10:00 AM
@@ -844,7 +850,11 @@ export default function App() {
 
                     {scheduleInfo.closed ? (
                       <div className="status-alert alert-warning">
-                        <strong>Salon Closed:</strong> Le Salon NYC is closed on Sundays. Please select a date between Monday and Saturday.
+                        {scheduleInfo.holidayName ? (
+                          <><strong>Salon Closed for {scheduleInfo.holidayName}:</strong> Le Salon NYC is closed on this holiday. Please select another date.</>
+                        ) : (
+                          <><strong>Salon Closed:</strong> Le Salon NYC is closed on Sundays. Please select a date between Monday and Saturday.</>
+                        )}
                       </div>
                     ) : (
                       <div>

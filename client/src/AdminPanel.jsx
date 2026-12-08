@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { getSalonHoliday } from './holidays.js';
 
 const PAGE_SIZE = 50;
 const CALENDAR_PAGE_SIZE = 500;
@@ -669,6 +670,9 @@ function AppointmentCalendar({
             >
               <span>{formatCalendarDate(day, { weekday: 'short' })}</span>
               <strong>{formatCalendarDate(day, { month: 'short', day: 'numeric' })}</strong>
+              {getSalonHoliday(day) && (
+                <em className="admin-calendar-holiday">{getSalonHoliday(day).name}</em>
+              )}
             </div>
           ))}
 
@@ -710,7 +714,7 @@ function AppointmentCalendar({
                   </button>
                 );
               })}
-              {new Date(`${day}T00:00:00.000Z`).getUTCDay() === 0 &&
+              {(new Date(`${day}T00:00:00.000Z`).getUTCDay() === 0 || getSalonHoliday(day)) &&
                 appointmentsByDate.get(day).length === 0 && (
                 <span className="admin-calendar-closed">Closed</span>
               )}

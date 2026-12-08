@@ -7,6 +7,7 @@ const { getSlotAvailability, hasTimeConflict } = require('./booking-schedule');
 const { formatDateOnly } = require('./date-format');
 const dns = require('dns');
 const { validateEmail, validatePhone } = require('./contact-validation');
+const { getSalonHoliday } = require('./holidays');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -146,6 +147,8 @@ function validateBookableDate(dateString) {
     return `Appointments can only be booked up to ${BOOKING_HORIZON_DAYS} days ahead.`;
   }
   if (getDayOfWeek(dateString) === 0) return 'The salon is closed on Sundays.';
+  const holiday = getSalonHoliday(dateString);
+  if (holiday) return `The salon is closed on ${holiday.name}. Please choose another date.`;
   return null;
 }
 

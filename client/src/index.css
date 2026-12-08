@@ -1914,3 +1914,14 @@ body {
   font-size: 0.78rem;
   color: var(--body-muted);
 }
+
+/* Holiday name under an admin calendar day heading */
+.admin-calendar-holiday {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.68rem;
+  font-style: normal;
+  font-weight: 600;
+  color: #b45309;
+  line-height: 1.2;
+}
