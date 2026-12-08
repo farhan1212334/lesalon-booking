@@ -461,6 +461,24 @@ export default function App() {
     }
   };
 
+  // Clear every part of the booking form so the next appointment starts fresh.
+  const resetBookingForm = () => {
+    setActiveConfirmation(null);
+    setHasStartedBooking(false);
+    setStep(1);
+    setCategoryFilter('All');
+    setSelectedServices([]);
+    setSelectedStylist(STYLISTS_DATA[0]);
+    setSelectedDate(getTodayStr());
+    setSelectedSlotObj(null);
+    setGuest({ fullName: '', email: '', phone: '', notes: '' });
+    setHoneypot('');
+    setPolicyAccepted(false);
+    setValidationError('');
+    setTouchedFields({});
+    setServerFieldErrors({});
+  };
+
   const handlePrimaryTabChange = async (nextTab) => {
     setNavigationError('');
     if (activeTab === 'admin' && nextTab !== 'admin') {
@@ -476,8 +494,13 @@ export default function App() {
     }
 
     if (nextTab === 'book') {
-      setActiveConfirmation(null);
-      setHasStartedBooking(false);
+      // After a confirmed booking, Book Service always starts a brand-new
+      // appointment instead of reopening the finished one.
+      if (activeConfirmation) {
+        resetBookingForm();
+      } else {
+        setHasStartedBooking(false);
+      }
     } else if (nextTab === 'manage') {
       setCancelFeedback(null);
     }
@@ -620,12 +643,7 @@ export default function App() {
                 </div>
               </div>
 
-              <button className="btn-primary" onClick={() => {
-                setActiveConfirmation(null);
-                setStep(1);
-                setSelectedServices([]);
-                setHasStartedBooking(false);
-              }}>
+              <button className="btn-primary" onClick={resetBookingForm}>
                 Book Another Service
               </button>
             </div>
