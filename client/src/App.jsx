@@ -620,8 +620,8 @@ export default function App() {
                   </ul>
                 </div>
                 <p className="vegan-products-note">
-                  Our products are vegan and provide 100% gray coverage, helping your hair look
-                  healthy, vibrant, and radiant.
+                  Our products are never tested on animals, vegan, and provide 100% gray coverage,
+                  helping your hair look healthy, vibrant, and radiant.
                 </p>
               </section>
 
