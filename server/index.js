@@ -5,6 +5,8 @@ const express = require('express');
 const { Pool } = require('pg');
 const { getSlotAvailability, hasTimeConflict } = require('./booking-schedule');
 const { formatDateOnly } = require('./date-format');
+const dns = require('dns');
+const { validateEmail, validatePhone } = require('./contact-validation');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -239,11 +241,10 @@ function normalizeGuest(body) {
   const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
   const notes = typeof body.notes === 'string' ? body.notes.trim() : '';
   if (fullName.length < 2 || fullName.length > 255) return { error: 'Enter a name between 2 and 255 characters.' };
-  if (email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return { error: 'Enter a valid email address.' };
-  }
-  const phoneDigits = phone.replace(/\D/g, '');
-  if (phoneDigits.length < 10 || phoneDigits.length > 15) return { error: 'Enter a valid phone number.' };
+  const emailError = validateEmail(email);
+  if (emailError) return { error: emailError, field: 'email' };
+  const phoneError = validatePhone(phone);
+  if (phoneError) return { error: phoneError, field: 'phone' };
   if (notes.length > 500) return { error: 'Special requests must be 500 characters or fewer.' };
   return { fullName, email, phone, notes };
 }
@@ -263,6 +264,40 @@ const SALON_EMAIL_FOOTER = `
         Le Salon NYC · ${escapeHtml(SALON_ADDRESS)}<br>
         Phone: <a href="tel:2129496693">${escapeHtml(SALON_PHONE)}</a>
       </p>`;
+
+// Confirms the email domain exists and can receive mail (MX record, or an
+// address record as the standard fallback). Only a definite "domain does not
+// exist / has no mail records" answer rejects the email; DNS timeouts or
+// server errors allow the booking so customers are never blocked by DNS issues.
+const emailDomainCache = new Map();
+
+async function emailDomainAcceptsMail(email) {
+  const domain = email.split('@')[1].toLowerCase();
+  if (emailDomainCache.has(domain)) return emailDomainCache.get(domain);
+  const resolver = new dns.promises.Resolver({ timeout: 2500, tries: 2 });
+  const isMissing = (error) => ['ENOTFOUND', 'ENODATA', 'NXDOMAIN'].includes(error.code);
+  let accepts = true;
+  try {
+    const records = await resolver.resolveMx(domain);
+    accepts = records.some((record) => record.exchange && record.exchange !== '.');
+  } catch (error) {
+    if (error.code === 'ENODATA') {
+      try {
+        await resolver.resolve4(domain);
+      } catch (fallbackError) {
+        accepts = !isMissing(fallbackError);
+      }
+    } else if (error.code === 'ENOTFOUND' || error.code === 'NXDOMAIN') {
+      accepts = false;
+    } else {
+      console.warn(`Email domain check skipped for ${domain}:`, error.code || error.message);
+      return true;
+    }
+  }
+  if (emailDomainCache.size > 1000) emailDomainCache.clear();
+  emailDomainCache.set(domain, accepts);
+  return accepts;
+}
 
 async function sendBrevoEmail({ to, subject, htmlContent }) {
   const apiKey = process.env.BREVO_API_KEY;
@@ -1252,7 +1287,13 @@ app.post('/api/appointments', bookingRateLimit, async (req, res) => {
     return res.status(400).json({ error: 'The booking could not be completed. Please try again.' });
   }
   const guest = normalizeGuest(body);
-  if (guest.error) return res.status(400).json({ error: guest.error });
+  if (guest.error) return res.status(400).json({ error: guest.error, field: guest.field });
+  if (!(await emailDomainAcceptsMail(guest.email))) {
+    return res.status(400).json({
+      error: `The email domain "${guest.email.split('@')[1]}" cannot receive email. Please check your email address for typos.`,
+      field: 'email',
+    });
+  }
   if (body.acceptedPolicies !== true) {
     return res.status(400).json({ error: 'Please accept the reservation policies.' });
   }

@@ -1890,3 +1890,27 @@ body {
   height: 1px;
   overflow: hidden;
 }
+
+/* Inline contact-field validation */
+.form-input[aria-invalid="true"] {
+  border-color: #dc2626;
+  background-color: #fffafa;
+}
+
+.form-input[aria-invalid="true"]:focus {
+  outline-color: #dc2626;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.15);
+}
+
+.field-error {
+  margin-top: 6px;
+  font-size: 0.8rem;
+  color: #b91c1c;
+  font-weight: 500;
+}
+
+.field-hint {
+  margin-top: 6px;
+  font-size: 0.78rem;
+  color: var(--body-muted);
+}

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import AdminPanel from './AdminPanel.jsx';
+import { validateEmail, validatePhone } from './contactValidation.js';
 
 const SALON_TIME_ZONE = 'America/New_York';
 
@@ -24,6 +25,7 @@ async function apiRequest(path, options = {}) {
   if (!response.ok) {
     const requestError = new Error(result.error || 'The request could not be completed. Please try again.');
     requestError.status = response.status;
+    requestError.field = result.field;
     throw requestError;
   }
   return result;
@@ -304,6 +306,10 @@ export default function App() {
   // Guest Contact & Form State
   const [guest, setGuest] = useState({ fullName: '', email: '', phone: '', notes: '' });
   const [honeypot, setHoneypot] = useState('');
+  // Contact fields the customer has left (or tried to submit); errors show only
+  // for these so the form does not complain while someone is still typing.
+  const [touchedFields, setTouchedFields] = useState({});
+  const [serverFieldErrors, setServerFieldErrors] = useState({});
   const [policyAccepted, setPolicyAccepted] = useState(false);
   const [validationError, setValidationError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -334,23 +340,24 @@ export default function App() {
   };
 
   // Input Validation Helper Functions (TC-016, TC-017, TC-018)
+  const guestFieldErrors = {
+    fullName: guest.fullName.trim().length < 2
+      ? 'Please enter your full name (minimum 2 characters).'
+      : null,
+    email: validateEmail(guest.email) || serverFieldErrors.email || null,
+    phone: validatePhone(guest.phone) || serverFieldErrors.phone || null,
+  };
+  const visibleFieldError = (field) => (touchedFields[field] ? guestFieldErrors[field] : null);
+  const markTouched = (field) => setTouchedFields((current) => ({ ...current, [field]: true }));
+  const updateGuestField = (field, value) => {
+    setGuest((current) => ({ ...current, [field]: value }));
+    setServerFieldErrors((current) => (current[field] ? { ...current, [field]: null } : current));
+  };
+
   const validateGuestDetails = () => {
-    const nameClean = guest.fullName.trim();
-    const emailClean = guest.email.trim();
-    const phoneClean = guest.phone.replace(/\D/g, ''); // Digits only
-
-    if (nameClean.length < 2) {
-      return 'Please enter a valid full name (minimum 2 characters).';
-    }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(emailClean)) {
-      return 'Please enter a valid email address (e.g. name@example.com).';
-    }
-
-    if (phoneClean.length < 10) {
-      return 'Please enter a valid 10-digit phone number.';
-    }
+    setTouchedFields({ fullName: true, email: true, phone: true });
+    const firstError = guestFieldErrors.fullName || guestFieldErrors.email || guestFieldErrors.phone;
+    if (firstError) return firstError;
 
     if (!policyAccepted) {
       return 'Please review and check the Le Salon NYC Terms & Policies box to confirm.';
@@ -412,6 +419,10 @@ export default function App() {
         requestAvailability(selectedDate, totalDuration, selectedStylist.id)
           .then(setAvailability)
           .catch((availabilityError) => setAvailability({ ...EMPTY_AVAILABILITY, error: availabilityError.message }));
+      }
+      if (error.field === 'email' || error.field === 'phone') {
+        setServerFieldErrors((current) => ({ ...current, [error.field]: error.message }));
+        markTouched(error.field);
       }
       setValidationError(error.message);
     } finally {
@@ -934,10 +945,17 @@ export default function App() {
                         id="fullName"
                         className="form-input"
                         placeholder="Jane Doe"
+                        autoComplete="name"
                         value={guest.fullName}
-                        onChange={(e) => setGuest({ ...guest, fullName: e.target.value })}
+                        onChange={(e) => updateGuestField('fullName', e.target.value)}
+                        onBlur={() => markTouched('fullName')}
+                        aria-invalid={Boolean(visibleFieldError('fullName'))}
+                        aria-describedby={visibleFieldError('fullName') ? 'fullNameError' : undefined}
                         required
                       />
+                      {visibleFieldError('fullName') && (
+                        <p className="field-error" id="fullNameError" role="alert">{visibleFieldError('fullName')}</p>
+                      )}
                     </div>
                     <div className="form-field">
                       <label className="form-label" htmlFor="emailAddress">Email Address *</label>
@@ -946,10 +964,21 @@ export default function App() {
                         id="emailAddress"
                         className="form-input"
                         placeholder="jane@example.com"
+                        autoComplete="email"
+                        inputMode="email"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        maxLength={254}
                         value={guest.email}
-                        onChange={(e) => setGuest({ ...guest, email: e.target.value })}
+                        onChange={(e) => updateGuestField('email', e.target.value)}
+                        onBlur={() => markTouched('email')}
+                        aria-invalid={Boolean(visibleFieldError('email'))}
+                        aria-describedby={visibleFieldError('email') ? 'emailError' : undefined}
                         required
                       />
+                      {visibleFieldError('email') && (
+                        <p className="field-error" id="emailError" role="alert">{visibleFieldError('email')}</p>
+                      )}
                     </div>
                     <div className="form-field">
                       <label className="form-label" htmlFor="phoneNumber">Phone Number *</label>
@@ -958,10 +987,21 @@ export default function App() {
                         id="phoneNumber"
                         className="form-input"
                         placeholder="(212) 555-0199"
+                        autoComplete="tel"
+                        inputMode="tel"
+                        maxLength={20}
                         value={guest.phone}
-                        onChange={(e) => setGuest({ ...guest, phone: e.target.value })}
+                        onChange={(e) => updateGuestField('phone', e.target.value)}
+                        onBlur={() => markTouched('phone')}
+                        aria-invalid={Boolean(visibleFieldError('phone'))}
+                        aria-describedby={visibleFieldError('phone') ? 'phoneError' : 'phoneHint'}
                         required
                       />
+                      {visibleFieldError('phone') ? (
+                        <p className="field-error" id="phoneError" role="alert">{visibleFieldError('phone')}</p>
+                      ) : (
+                        <p className="field-hint" id="phoneHint">US numbers only, e.g. (212) 555-0199</p>
+                      )}
                     </div>
                     <div className="form-field">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
