@@ -1028,7 +1028,7 @@ export default function App() {
                     <div className="policy-list">
                       <div className="policy-item">
                         <span>•</span>
-                        <span><strong>24-Hour Notice:</strong> Free cancellations can be completed online up to 24 hours before your appointment using your reference code. For changes, or cancellations within 24 hours, please call the salon at <a href="tel:2129496693">(212) 949-6693</a>.</span>
+                        <span><strong>24-Hour Cancellation Window:</strong> You can cancel online within 24 hours of making your booking using your reference code. After 24 hours, or to change your appointment, please call the salon at <a href="tel:2129496693">(212) 949-6693</a>.</span>
                       </div>
                       <div className="policy-item">
                         <span>•</span>
@@ -1091,7 +1091,7 @@ export default function App() {
           <div className="card-box">
             <h3 className="font-serif" style={{ marginBottom: '8px', fontSize: '1.3rem' }}>Manage / Cancel Reservation</h3>
             <p style={{ fontSize: '0.85rem', color: '#6b6560', marginBottom: '20px' }}>
-              Enter your Reference Code and Email address to cancel your appointment. Online cancellation is available up to 24 hours before your appointment; within 24 hours, please call <a href="tel:2129496693">(212) 949-6693</a>.
+              Enter your Reference Code and Email address to cancel your appointment. Online cancellation is available only within 24 hours of making your booking. After 24 hours have passed, please call the salon at <a href="tel:2129496693">(212) 949-6693</a> to cancel or change your appointment.
             </p>
 
             {cancelFeedback && (

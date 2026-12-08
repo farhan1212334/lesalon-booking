@@ -19,7 +19,8 @@ const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const ADMIN_LOGIN_MAX_FAILURES = 5;
 const APPOINTMENT_REMINDER_LOCK_KEY = 1280267665;
 const DATABASE_INIT_LOCK_KEY = 1280267666;
-const CUSTOMER_CANCELLATION_NOTICE_MINUTES = 24 * 60;
+// Customers may cancel online only within this many hours after booking.
+const CUSTOMER_CANCELLATION_WINDOW_HOURS = 24;
 const SALON_PHONE = '(212) 949-6693';
 const SALON_ADDRESS = '310 East 44th St. (between 1st and 2nd Avenue), New York, NY 10017';
 const STYLISTS = [
@@ -1602,10 +1603,11 @@ app.post('/api/cancel', cancelRateLimit, async (req, res) => {
 
   try {
     const existing = await pool.query(
-      `SELECT appointment_date, start_minute
+      `SELECT appointment_date, start_minute,
+              created_at <= NOW() - make_interval(hours => $3) AS cancellation_window_closed
        FROM booking_appointments
        WHERE reference_code = $1 AND LOWER(email) = $2 AND status = 'confirmed';`,
-      [referenceCode, email]
+      [referenceCode, email, CUSTOMER_CANCELLATION_WINDOW_HOURS]
     );
     if (existing.rowCount === 0) {
       return res.status(404).json({ error: 'No active reservation matches that reference code and email.' });
@@ -1614,20 +1616,26 @@ app.post('/api/cancel', cancelRateLimit, async (req, res) => {
       formatDateOnly(existing.rows[0].appointment_date),
       existing.rows[0].start_minute
     );
-    if (minutesUntil < CUSTOMER_CANCELLATION_NOTICE_MINUTES) {
+    if (minutesUntil <= 0) {
       return res.status(409).json({
-        error: minutesUntil <= 0
-          ? `This appointment has already started or passed. Please call the salon at ${SALON_PHONE} for help.`
-          : `Online cancellation closes 24 hours before your appointment. Please call the salon at ${SALON_PHONE} to cancel or change it.`,
+        error: `This appointment has already started or passed. Please call the salon at ${SALON_PHONE} for help.`,
+      });
+    }
+    if (existing.rows[0].cancellation_window_closed) {
+      return res.status(409).json({
+        error: `Online cancellation is only available within ${CUSTOMER_CANCELLATION_WINDOW_HOURS} hours of making your booking. To cancel or change this appointment, please call the salon at ${SALON_PHONE}.`,
       });
     }
 
+    // The window is re-checked in the UPDATE so a request that crosses the
+    // 24-hour mark mid-way cannot slip through.
     const result = await pool.query(
       `UPDATE booking_appointments
        SET status = 'canceled'
        WHERE reference_code = $1 AND LOWER(email) = $2 AND status = 'confirmed'
+         AND created_at > NOW() - make_interval(hours => $3)
        RETURNING *;`,
-      [referenceCode, email]
+      [referenceCode, email, CUSTOMER_CANCELLATION_WINDOW_HOURS]
     );
     if (result.rowCount === 0) {
       return res.status(404).json({ error: 'No active reservation matches that reference code and email.' });
