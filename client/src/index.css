@@ -2059,3 +2059,34 @@ body {
     align-items: stretch;
   }
 }
+
+/* Formaldehyde-free statement on the intro page */
+.treatment-highlight-note {
+  margin-top: 8px;
+  font-size: 0.88rem;
+  color: var(--body-muted);
+}
+
+/* Services step: keep the Continue button (and add-on reminder) pinned to the
+   bottom of the screen so customers do not have to scroll to reach it. */
+.sticky-continue {
+  position: sticky;
+  bottom: 0;
+  z-index: 30;
+  margin-top: 24px;
+  padding: 14px 0 calc(14px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(to top, var(--bg-cream) 78%, rgba(250, 248, 245, 0));
+}
+
+.sticky-continue .action-row {
+  margin-top: 0;
+}
+
+.sticky-continue .addon-reminder {
+  margin: 0 0 12px;
+  box-shadow: 0 8px 24px -8px rgba(28, 25, 23, 0.18);
+}
+
+.sticky-continue.has-selection .btn-primary {
+  box-shadow: 0 10px 28px -10px rgba(197, 155, 39, 0.65);
+}

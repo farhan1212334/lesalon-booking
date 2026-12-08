@@ -104,17 +104,16 @@ const STYLISTS_DATA = [
 const ADD_ON_CATEGORY = 'Shampoo & Conditioning Treatments';
 
 const COLOR_PRODUCT_FREE_FROM = [
-  'NO AMMONIA',
-  'NO PARABENS',
-  'NO RESORCINOL',
-  'NO ARTIFICIAL FRAGRANCES',
-  'NO PHTHALATES',
-  'NO PROPYLENE GLYCOL',
-  'NO GMOs',
-  'NO GLUTEN',
-  'NO ANIMAL TESTING',
-  'NO SODIUM LAURYL SULFATE',
-  'NO THIOGLYCOLATES',
+  'AMMONIA',
+  'PARABENS',
+  'RESORCINOL',
+  'ARTIFICIAL FRAGRANCES',
+  'PHTHALATES',
+  'PROPYLENE GLYCOL',
+  'GMOs',
+  'GLUTEN',
+  'SODIUM LAURYL SULFATE',
+  'THIOGLYCOLATES',
 ];
 
 // Helper: Convert Minutes to 12-Hour Time Format (e.g., 600 -> "10:00 AM")
@@ -600,17 +599,13 @@ export default function App() {
                   <div className="treatment-highlight-copy">
                     <p className="treatment-highlight-eyebrow">Formaldehyde-free salon treatments</p>
                     <div className="treatment-highlight-names">
-                      <span>Organic Perm</span>
+                      <span>Organic Curly Perms</span>
                       <span className="treatment-highlight-divider" aria-hidden="true">+</span>
                       <span>Keratin Protein Treatments</span>
                     </div>
-                  </div>
-                  <div className="treatment-highlight-claim">
-                    <span className="treatment-highlight-check" aria-hidden="true">✓</span>
-                    <div>
-                      <span>Shared promise</span>
-                      <strong>NO FORMALDEHYDE</strong>
-                    </div>
+                    <p className="treatment-highlight-note">
+                      Both our Organic Curly Perms and Keratin Protein Treatments are formaldehyde-free.
+                    </p>
                   </div>
                 </div>
               </section>
@@ -838,6 +833,9 @@ export default function App() {
                     );
                   })}
 
+                  {/* Pinned to the bottom of the screen so customers can continue
+                      without scrolling past the whole service menu. */}
+                  <div className={`sticky-continue ${selectedServices.length > 0 ? 'has-selection' : ''}`}>
                   {showAddOnReminder && showAddOnPanel && !hasAddOnTreatment && (
                     <div className="addon-reminder" role="alertdialog" aria-labelledby="addOnReminderTitle">
                       <p id="addOnReminderTitle">
@@ -866,6 +864,7 @@ export default function App() {
                         ? 'Select at least 1 service to continue'
                         : `Continue with ${selectedServices.length} Service${selectedServices.length > 1 ? 's' : ''} (${totalDuration} Mins) →`}
                     </button>
+                  </div>
                   </div>
                 </div>
               )}
