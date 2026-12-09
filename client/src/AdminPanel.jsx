@@ -658,6 +658,7 @@ const BACKUP_DOWNLOADS = [
 ];
 
 const BACKUP_REASON_TEXT = {
+  weekly: 'Weekly automatic',
   daily: 'Daily automatic',
   manual: 'Sent from Admin',
   'before-erase': 'Before erase',
@@ -757,15 +758,15 @@ function BackupView() {
         {status && (
           <>
             <p>
-              Every day, a complete copy of the appointment, customer, and service records is emailed to{' '}
-              <strong>{status.recipient || 'no address (set ADMIN_EMAIL or BACKUP_EMAIL)'}</strong> as spreadsheet files.
+              Every Monday morning, a complete copy of the appointment, customer, and service records is emailed to{' '}
+              <strong>{status.recipient || 'no address (set ADMIN_EMAIL or BACKUP_EMAIL)'}</strong> as an easy-to-read PDF.
               A copy is also emailed automatically before “Clear all appointments” erases anything.
             </p>
             {(!status.emailConfigured || !status.dailyBackupConfigured) && (
               <div className="status-alert alert-warning" role="alert">
                 {!status.emailConfigured
                   ? 'Backup emails are not configured: the Brevo settings or the recipient address are missing.'
-                  : 'Daily backups need CRON_SECRET to be set in the Vercel environment variables.'}
+                  : 'Weekly backups need CRON_SECRET to be set in the Vercel environment variables.'}
               </div>
             )}
             <dl className="admin-backup-stats">

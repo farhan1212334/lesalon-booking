@@ -9,6 +9,7 @@ const dns = require('dns');
 const { validateEmail, validatePhone } = require('./contact-validation');
 const { getSalonHoliday } = require('./holidays');
 const backup = require('./backup');
+const { buildBackupPdf } = require('./backup-pdf');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -1474,7 +1475,7 @@ async function sendBrevoBackupEmail({ to, subject, htmlContent, attachments }) {
         htmlContent,
         attachment: attachments.map(({ name, content }) => ({
           name,
-          content: Buffer.from(content, 'utf8').toString('base64'),
+          content: (Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8')).toString('base64'),
         })),
       }),
       signal: controller.signal,
@@ -1502,12 +1503,13 @@ async function recordBackup(reason, succeeded, appointmentCount, sentTo, error) 
 }
 
 const BACKUP_REASON_LABELS = {
+  weekly: 'Weekly records backup',
   daily: 'Daily automatic backup',
   manual: 'Backup requested from Admin',
   'before-erase': 'Safety backup taken before erasing all appointments',
 };
 
-// Emails the salon a complete copy of the booking records as spreadsheet files.
+// Emails the salon a complete copy of the booking records as an easy-to-read PDF.
 async function emailBackup(reason) {
   const recipient = getBackupRecipient();
   let appointmentCount = null;
@@ -1521,14 +1523,20 @@ async function emailBackup(reason) {
       return counts;
     }, {});
     const label = BACKUP_REASON_LABELS[reason] || 'Backup';
+    const generatedLabel = new Intl.DateTimeFormat('en-US', {
+      timeZone: TIME_ZONE, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+      hour: 'numeric', minute: '2-digit',
+    }).format(new Date());
+    const pdf = await buildBackupPdf(data, { today: stamp, generatedLabel });
     await sendBrevoBackupEmail({
       to: recipient,
       subject: `Le Salon NYC booking backup – ${stamp}${reason === 'before-erase' ? ' (before erase)' : ''}`,
       htmlContent: `
         <div style="font-family: Arial, sans-serif; color: #111; line-height: 1.5;">
           <h2 style="margin: 0 0 12px;">${escapeHtml(label)}</h2>
-          <p>Attached is a complete copy of the booking records as of ${escapeHtml(formatLongDate(stamp))}.
-             The files open in Excel, Numbers, or Google Sheets.</p>
+          <p>Attached is a PDF with a complete copy of the booking records as of ${escapeHtml(formatLongDate(stamp))}:
+             upcoming appointments, the past 7 days, the customer directory, the full appointment history,
+             and the service menu. Open the attachment to view or print it.</p>
           <ul>
             <li><strong>Appointments:</strong> ${data.appointments.length}
               (${statusCounts.confirmed || 0} upcoming, ${statusCounts.completed || 0} completed, ${statusCounts.canceled || 0} canceled)</li>
@@ -1539,9 +1547,7 @@ async function emailBackup(reason) {
              appointment and customer records. It contains customer contact details, so please do not forward it.</p>
         </div>`,
       attachments: [
-        { name: `appointments-${stamp}.csv`, content: backup.buildAppointmentsCsv(data.appointments) },
-        { name: `customers-${stamp}.csv`, content: backup.buildCustomersCsv(data.appointments) },
-        { name: `services-${stamp}.csv`, content: backup.buildServicesCsv(data.services) },
+        { name: `Le-Salon-NYC-records-${stamp}.pdf`, content: pdf },
       ],
     });
     await recordBackup(reason, true, appointmentCount, recipient, null);
@@ -1637,20 +1643,21 @@ app.post(['/api/admin/backup-email', '/api/admin-backup-email'], requireAdmin, b
   }
 });
 
-app.get(['/api/cron/daily-backup', '/api/cron-daily-backup'], async (req, res) => {
+// Weekly (see vercel.json). The old daily path is kept as an alias.
+app.get(['/api/cron/weekly-backup', '/api/cron-weekly-backup', '/api/cron/daily-backup', '/api/cron-daily-backup'], async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!process.env.CRON_SECRET) {
-    console.error('Daily backup cron is not configured: CRON_SECRET is missing.');
-    return res.status(503).json({ error: 'Daily backups are not configured.' });
+    console.error('Weekly backup cron is not configured: CRON_SECRET is missing.');
+    return res.status(503).json({ error: 'Weekly backups are not configured.' });
   }
   if (!isAuthorizedCronRequest(req)) {
     return res.status(401).json({ error: 'Unauthorized.' });
   }
   try {
-    const result = await emailBackup('daily');
+    const result = await emailBackup('weekly');
     return res.status(200).json({ success: true, appointmentCount: result.appointmentCount });
   } catch {
-    return res.status(502).json({ success: false, error: 'The daily backup could not be sent.' });
+    return res.status(502).json({ success: false, error: 'The weekly backup could not be sent.' });
   }
 });
 

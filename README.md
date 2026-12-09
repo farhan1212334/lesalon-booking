@@ -103,10 +103,12 @@ rule, so concurrent submissions cannot create overlapping appointments.
 - **Admin → Backup** downloads appointments, customers, and services as CSV files
   (open in Excel, Numbers, or Google Sheets), plus a complete JSON backup of both
   database tables for a full restore.
-- **Daily automatic backup:** a Vercel cron (`/api/cron-daily-backup`, 09:00 UTC)
-  emails the three CSV files to `BACKUP_EMAIL`, or `ADMIN_EMAIL` when that is not
-  set. It uses the same `CRON_SECRET` as the reminder cron.
-- **Before "Clear all appointments"** a backup is emailed automatically. If that
+- **Weekly automatic backup:** a Vercel cron (`/api/cron-weekly-backup`, Mondays
+  13:00 UTC, about 8–9 a.m. in New York) emails a large-print PDF (upcoming
+  appointments, the past 7 days, customer directory, full history, service menu)
+  to `BACKUP_EMAIL`, or `ADMIN_EMAIL` when that is not set. It uses the same
+  `CRON_SECRET` as the reminder cron. "Email a backup now" sends the same PDF.
+- **Before "Clear all appointments"** the same PDF backup is emailed automatically. If that
   email cannot be sent, nothing is erased.
 - Every backup attempt is recorded in the `backup_log` table (kept 180 days) and
   shown in Admin → Backup.

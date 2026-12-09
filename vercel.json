@@ -8,8 +8,8 @@
       "schedule": "0 14 * * *"
     },
     {
-      "path": "/api/cron-daily-backup",
-      "schedule": "0 9 * * *"
+      "path": "/api/cron-weekly-backup",
+      "schedule": "0 13 * * 1"
     }
   ],
   "headers": [
