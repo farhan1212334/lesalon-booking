@@ -185,7 +185,7 @@ class PdfWriter {
         BODY_SIZE, sized[column].width - CELL_PADDING * 2));
       const lineCount = Math.max(...cells.map((lines) => lines.length));
       const height = lineCount * LINE_HEIGHT + CELL_PADDING * 2;
-      if (this.y + LINE_HEIGHT - 2 - height < MARGIN - 6) {
+      if (this.y + LINE_HEIGHT - 2 - height < MARGIN) {
         this.newPage();
         this.tableHeader(sized);
       }
@@ -211,7 +211,7 @@ class PdfWriter {
     this.y -= 16;
   }
 
-  finish() {
+  finish(confidential = true) {
     const pages = this.doc.getPages();
     pages.forEach((page, index) => {
       const label = `Page ${index + 1} of ${pages.length}`;
@@ -219,9 +219,11 @@ class PdfWriter {
         x: PAGE_WIDTH - MARGIN - this.fonts.regular.widthOfTextAtSize(label, 9.5),
         y: MARGIN - 18, size: 9.5, font: this.fonts.regular, color: MUTED,
       });
-      page.drawText('Confidential: contains customer contact details.', {
-        x: MARGIN, y: MARGIN - 18, size: 9.5, font: this.fonts.regular, color: MUTED,
-      });
+      if (confidential) {
+        page.drawText('Confidential: contains customer contact details.', {
+          x: MARGIN, y: MARGIN - 18, size: 9.5, font: this.fonts.regular, color: MUTED,
+        });
+      }
     });
   }
 }
@@ -267,9 +269,48 @@ function appointmentRow(row) {
   ];
 }
 
-async function buildBackupPdf(data, { today, generatedLabel }) {
+// Which sections each PDF contains. "full" is the weekly backup email; the
+// others are the Admin -> Backup download buttons.
+const REPORTS = {
+  full: {
+    title: 'Salon Records Backup',
+    sections: ['upcoming', 'pastWeek', 'customers', 'history', 'services'],
+    intro: 'This document is a complete copy of the salon\'s appointment and customer records from the online booking system. '
+      + 'Please keep it somewhere safe. It contains customer names, phone numbers, and email addresses, so do not share it.',
+  },
+  appointments: {
+    title: 'Appointment Records',
+    sections: ['upcoming', 'detailedHistory'],
+    intro: 'Every appointment booked online. It contains customer names, phone numbers, and email addresses, so please keep it private.',
+  },
+  customers: {
+    title: 'Customer Directory',
+    sections: ['customers'],
+    intro: 'Every customer who has booked online. It contains customer phone numbers and email addresses, so please keep it private.',
+  },
+  services: {
+    title: 'Service Menu',
+    sections: ['services'],
+    intro: '',
+  },
+};
+
+async function buildBackupPdf(data, { today, generatedLabel, report = 'full' }) {
+  const config = REPORTS[report] || REPORTS.full;
+  const has = (section) => config.sections.includes(section);
+  let sectionNumber = 0;
+  // Multi-section reports get numbered headings; a single-section report is
+  // already named by its title, so only the short description is shown.
+  const sectionHeading = (title, note) => {
+    if (config.sections.length > 1) {
+      pdf.heading(`${++sectionNumber}. ${title}`, note);
+    } else {
+      pdf.paragraph(note, { size: 10.5, color: MUTED });
+      pdf.y -= 8;
+    }
+  };
   const doc = await PDFDocument.create();
-  doc.setTitle(`Le Salon NYC records - ${formatLongDate(today)}`);
+  doc.setTitle(`Le Salon NYC ${config.title.toLowerCase()} - ${formatLongDate(today)}`);
   doc.setAuthor('Le Salon NYC booking system');
   const fonts = {
     regular: await doc.embedFont(StandardFonts.Helvetica),
@@ -294,11 +335,11 @@ async function buildBackupPdf(data, { today, generatedLabel }) {
 
   // Summary
   pdf.newPage();
-  pdf.text('Salon Records Backup', MARGIN, pdf.y, { font: fonts.bold, size: 24 });
+  pdf.text(config.title, MARGIN, pdf.y, { font: fonts.bold, size: 24 });
   pdf.y -= 26;
   pdf.text(`Prepared ${generatedLabel}`, MARGIN, pdf.y, { size: 12, color: MUTED });
   pdf.y -= 34;
-  const summary = [
+  const summary = report !== 'full' ? [] : [
     ['Upcoming appointments', upcoming.length],
     ['Appointments in the past 7 days', pastWeek.length],
     ['Customers on record', customers.length],
@@ -311,93 +352,124 @@ async function buildBackupPdf(data, { today, generatedLabel }) {
     pdf.text(String(value), MARGIN + 300, pdf.y, { font: fonts.bold, size: 13 });
     pdf.y -= 22;
   }
-  pdf.y -= 10;
-  pdf.paragraph('This document is a complete copy of the salon\'s appointment and customer records from the online booking system. '
-    + 'Please keep it somewhere safe. It contains customer names, phone numbers, and email addresses, so do not share it.',
-  { size: 11.5, color: MUTED });
-  pdf.y -= 14;
+  if (summary.length) pdf.y -= 10;
+  if (config.intro) {
+    pdf.paragraph(config.intro, { size: 11.5, color: MUTED });
+    pdf.y -= 14;
+  }
 
-  pdf.heading('1. Upcoming Appointments', 'Confirmed appointments from today onward, in date order.');
-  pdf.table(APPOINTMENT_COLUMNS, upcoming.map(appointmentRow), 'There are no upcoming appointments.');
+  if (has('upcoming')) {
+    sectionHeading('Upcoming Appointments', 'Confirmed appointments from today onward, in date order.');
+    pdf.table(APPOINTMENT_COLUMNS, upcoming.map(appointmentRow), 'There are no upcoming appointments.');
+  }
 
-  pdf.heading('2. The Past 7 Days', `Appointments from ${formatDate(weekAgo, false)} to ${formatDate(shiftDate(today, -1), false)}.`);
-  pdf.table(
-    [
-      { label: 'Date', width: 0.16 },
-      { label: 'Time', width: 0.17 },
-      { label: 'Status', width: 0.1 },
-      { label: 'Customer', width: 0.14 },
-      { label: 'Phone / Email', width: 0.21 },
-      { label: 'Services', width: 0.22 },
-    ],
-    pastWeek.map((row) => {
-      const [date, time, name, contact, services] = appointmentRow(row);
-      return [date, time, STATUS_LABELS[row.status] || row.status, name, contact, services];
-    }),
-    'There were no appointments in the past 7 days.'
-  );
+  if (has('pastWeek')) {
+    sectionHeading('The Past 7 Days', `Appointments from ${formatDate(weekAgo, false)} to ${formatDate(shiftDate(today, -1), false)}.`);
+    pdf.table(
+      [
+        { label: 'Date', width: 0.16 },
+        { label: 'Time', width: 0.17 },
+        { label: 'Status', width: 0.1 },
+        { label: 'Customer', width: 0.14 },
+        { label: 'Phone / Email', width: 0.21 },
+        { label: 'Services', width: 0.22 },
+      ],
+      pastWeek.map((row) => {
+        const [date, time, name, contact, services] = appointmentRow(row);
+        return [date, time, STATUS_LABELS[row.status] || row.status, name, contact, services];
+      }),
+      'There were no appointments in the past 7 days.'
+    );
+  }
 
-  pdf.heading('3. Customer Directory', 'Every customer who has booked online, in alphabetical order, with their latest contact details.');
-  pdf.table(
-    [
-      { label: 'Customer', width: 0.2 },
-      { label: 'Phone', width: 0.13 },
-      { label: 'Email', width: 0.25 },
-      { label: 'Completed', width: 0.08 },
-      { label: 'Upcoming', width: 0.09 },
-      { label: 'Canceled', width: 0.09 },
-      { label: 'Latest appointment', width: 0.16 },
-    ],
-    customers.map((customer) => [customer.name, customer.phone, customer.email, customer.completed,
-      customer.upcoming, customer.canceled, formatDate(customer.last)]),
-    'There are no customers on record yet.'
-  );
+  if (has('customers')) {
+    sectionHeading('Customer Directory', 'Every customer who has booked online, in alphabetical order, with their latest contact details.');
+    pdf.table(
+      [
+        { label: 'Customer', width: 0.2 },
+        { label: 'Phone', width: 0.13 },
+        { label: 'Email', width: 0.25 },
+        { label: 'Completed', width: 0.08 },
+        { label: 'Upcoming', width: 0.09 },
+        { label: 'Canceled', width: 0.09 },
+        { label: 'Latest appointment', width: 0.16 },
+      ],
+      customers.map((customer) => [customer.name, customer.phone, customer.email, customer.completed,
+        customer.upcoming, customer.canceled, formatDate(customer.last)]),
+      'There are no customers on record yet.'
+    );
+  }
 
-  pdf.heading('4. Full Appointment History', 'Every appointment on record, newest first.');
-  pdf.table(
-    [
-      { label: 'Date', width: 0.16 },
-      { label: 'Time', width: 0.09 },
-      { label: 'Status', width: 0.1 },
-      { label: 'Customer', width: 0.16 },
-      { label: 'Phone', width: 0.13 },
-      { label: 'Services', width: 0.26 },
-      { label: 'Price', width: 0.1 },
-    ],
-    history.map((row) => [
-      formatDate(row.appointment_date),
-      formatMinute(row.start_minute),
-      STATUS_LABELS[row.status] || row.status,
-      row.full_name,
-      row.phone,
-      (row.service_names || []).join(', '),
-      formatPrice(row),
-    ]),
-    'There are no appointments on record yet.'
-  );
+  if (has('detailedHistory')) {
+    sectionHeading('All Appointments', 'Every appointment on record, newest first, with contact details and notes.');
+    pdf.table(
+      [
+        { label: 'Date', width: 0.16 },
+        { label: 'Time', width: 0.1 },
+        { label: 'Status', width: 0.1 },
+        { label: 'Customer', width: 0.13 },
+        { label: 'Phone / Email', width: 0.2 },
+        { label: 'Services', width: 0.18 },
+        { label: 'Notes', width: 0.13 },
+      ],
+      history.map((row) => {
+        const [date, , name, contact, services, notes] = appointmentRow(row);
+        return [date, formatMinute(row.start_minute), STATUS_LABELS[row.status] || row.status,
+          name, contact, services, notes];
+      }),
+      'There are no appointments on record yet.'
+    );
+  }
 
-  pdf.heading('5. Service Menu', 'Services and prices currently saved in the booking system.');
-  pdf.table(
-    [
-      { label: 'Service', width: 0.34 },
-      { label: 'Category', width: 0.26 },
-      { label: 'Price', width: 0.16 },
-      { label: 'Length', width: 0.1 },
-      { label: 'Shown', width: 0.14 },
-    ],
-    data.services.map((service) => [
-      service.name,
-      service.category,
-      service.price === null || service.price === undefined
-        ? service.price_suffix
-        : `$${Number(service.price)}${service.price_suffix ? ` ${service.price_suffix}` : ''}`,
-      `${service.duration_minutes} min`,
-      service.active ? 'Yes' : 'No (archived)',
-    ]),
-    'No services are saved.'
-  );
+  if (has('history')) {
+    sectionHeading('Full Appointment History', 'Every appointment on record, newest first.');
+    pdf.table(
+      [
+        { label: 'Date', width: 0.16 },
+        { label: 'Time', width: 0.09 },
+        { label: 'Status', width: 0.1 },
+        { label: 'Customer', width: 0.16 },
+        { label: 'Phone', width: 0.13 },
+        { label: 'Services', width: 0.26 },
+        { label: 'Price', width: 0.1 },
+      ],
+      history.map((row) => [
+        formatDate(row.appointment_date),
+        formatMinute(row.start_minute),
+        STATUS_LABELS[row.status] || row.status,
+        row.full_name,
+        row.phone,
+        (row.service_names || []).join(', '),
+        formatPrice(row),
+      ]),
+      'There are no appointments on record yet.'
+    );
+  }
 
-  pdf.finish();
+  if (has('services')) {
+    sectionHeading('Service Menu', 'Services and prices currently saved in the booking system.');
+    pdf.table(
+      [
+        { label: 'Service', width: 0.34 },
+        { label: 'Category', width: 0.26 },
+        { label: 'Price', width: 0.16 },
+        { label: 'Length', width: 0.1 },
+        { label: 'Shown', width: 0.14 },
+      ],
+      data.services.map((service) => [
+        service.name,
+        service.category,
+        service.price === null || service.price === undefined
+          ? service.price_suffix
+          : `$${Number(service.price)}${service.price_suffix ? ` ${service.price_suffix}` : ''}`,
+        `${service.duration_minutes} min`,
+        service.active ? 'Yes' : 'No (archived)',
+      ]),
+      'No services are saved.'
+    );
+  }
+
+  pdf.finish(report !== 'services');
   return Buffer.from(await doc.save());
 }
 

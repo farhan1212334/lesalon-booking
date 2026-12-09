@@ -654,7 +654,7 @@ const BACKUP_DOWNLOADS = [
   { file: 'appointments', label: 'Appointments', detail: 'Every appointment: date, time, services, status, customer contact details, and notes.' },
   { file: 'customers', label: 'Customers', detail: 'One row per customer with their visit counts and latest contact details.' },
   { file: 'services', label: 'Services', detail: 'The full service menu, including archived services.' },
-  { file: 'full', label: 'Complete backup (JSON)', detail: 'An exact copy of all records, used to restore the system if ever needed.' },
+  { file: 'full', label: 'All records', detail: 'Everything in one document: upcoming appointments, the past week, customers, full history, and services.', otherLabel: 'JSON', otherDetail: 'Technical copy used to restore the system' },
 ];
 
 const BACKUP_REASON_TEXT = {
@@ -664,10 +664,11 @@ const BACKUP_REASON_TEXT = {
   'before-erase': 'Before erase',
 };
 
-async function downloadAdminFile(file) {
+async function downloadAdminFile(file, format) {
   let response;
   try {
-    response = await fetch(`/api/admin-export?file=${encodeURIComponent(file)}`, { credentials: 'same-origin' });
+    const formatQuery = format === 'pdf' ? '&format=pdf' : '';
+    response = await fetch(`/api/admin-export?file=${encodeURIComponent(file)}${formatQuery}`, { credentials: 'same-origin' });
   } catch {
     throw new Error('Could not connect to the booking server. Try again when the connection is available.');
   }
@@ -676,7 +677,7 @@ async function downloadAdminFile(file) {
     throw new Error(result.error || `The download could not be completed (HTTP ${response.status}).`);
   }
   const disposition = response.headers.get('Content-Disposition') || '';
-  const name = /filename="([^"]+)"/.exec(disposition)?.[1] || `lesalon-${file}.csv`;
+  const name = /filename="([^"]+)"/.exec(disposition)?.[1] || `lesalon-${file}.${format === 'pdf' ? 'pdf' : 'csv'}`;
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = url;
@@ -714,12 +715,12 @@ function BackupView() {
     return () => controller.abort();
   }, [reloadKey]);
 
-  const handleDownload = async (file) => {
-    setDownloading(file);
+  const handleDownload = async (file, format) => {
+    setDownloading(`${file}-${format}`);
     setActionError('');
     setFeedback('');
     try {
-      await downloadAdminFile(file);
+      await downloadAdminFile(file, format);
       setFeedback('Download started. Check your Downloads folder.');
     } catch (error) {
       setActionError(error.message);
@@ -807,7 +808,7 @@ function BackupView() {
 
       <section className="card-box admin-backup-card">
         <h3 className="font-serif">Download records</h3>
-        <p>Spreadsheet files open in Excel, Numbers, or Google Sheets. They contain customer contact details, so store them safely.</p>
+        <p>“Download PDF” gives a clean, printable document. The Excel files open in Excel, Numbers, or Google Sheets. They contain customer contact details, so store them safely.</p>
         <ul className="admin-backup-downloads">
           {BACKUP_DOWNLOADS.map((item) => (
             <li key={item.file}>
@@ -815,14 +816,25 @@ function BackupView() {
                 <strong>{item.label}</strong>
                 <span>{item.detail}</span>
               </div>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={downloading !== ''}
-                onClick={() => handleDownload(item.file)}
-              >
-                {downloading === item.file ? 'Preparing…' : 'Download'}
-              </button>
+              <div className="admin-backup-download-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={downloading !== ''}
+                  onClick={() => handleDownload(item.file, 'pdf')}
+                >
+                  {downloading === `${item.file}-pdf` ? 'Preparing…' : 'Download PDF'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={downloading !== ''}
+                  title={item.otherDetail || 'Spreadsheet file for Excel or Google Sheets'}
+                  onClick={() => handleDownload(item.file, 'file')}
+                >
+                  {downloading === `${item.file}-file` ? 'Preparing…' : (item.otherLabel || 'Excel')}
+                </button>
+              </div>
             </li>
           ))}
         </ul>
@@ -1192,7 +1204,7 @@ export default function AdminPanel() {
               : adminSection === 'services'
                 ? 'Manage the service menu shown to customers when they book.'
                 : adminSection === 'backup'
-                  ? 'Keep safe copies of the salon records and download them as spreadsheets.'
+                  ? 'Keep safe copies of the salon records and download them as PDF documents.'
                   : 'Manage reservations saved in the booking database.'}
           </p>
         </div>

@@ -1509,6 +1509,13 @@ const BACKUP_REASON_LABELS = {
   'before-erase': 'Safety backup taken before erasing all appointments',
 };
 
+function getGeneratedLabel() {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: TIME_ZONE, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+    hour: 'numeric', minute: '2-digit',
+  }).format(new Date());
+}
+
 // Emails the salon a complete copy of the booking records as an easy-to-read PDF.
 async function emailBackup(reason) {
   const recipient = getBackupRecipient();
@@ -1523,11 +1530,7 @@ async function emailBackup(reason) {
       return counts;
     }, {});
     const label = BACKUP_REASON_LABELS[reason] || 'Backup';
-    const generatedLabel = new Intl.DateTimeFormat('en-US', {
-      timeZone: TIME_ZONE, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
-      hour: 'numeric', minute: '2-digit',
-    }).format(new Date());
-    const pdf = await buildBackupPdf(data, { today: stamp, generatedLabel });
+    const pdf = await buildBackupPdf(data, { today: stamp, generatedLabel: getGeneratedLabel() });
     await sendBrevoBackupEmail({
       to: recipient,
       subject: `Le Salon NYC booking backup – ${stamp}${reason === 'before-erase' ? ' (before erase)' : ''}`,
@@ -1591,6 +1594,17 @@ app.get(['/api/admin/export', '/api/admin-export'], requireAdmin, exportRateLimi
   }
   try {
     const data = await backup.collectBackupData(pool);
+    // Easy-to-read PDF versions of the same downloads (Admin -> Backup).
+    if (req.query.format === 'pdf') {
+      const stamp = backup.getBackupDateStamp();
+      const pdf = await buildBackupPdf(data, {
+        today: stamp, generatedLabel: getGeneratedLabel(), report: req.query.file,
+      });
+      const pdfName = `Le-Salon-NYC-${req.query.file === 'full' ? 'all-records' : req.query.file}-${stamp}.pdf`;
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${pdfName}"`);
+      return res.status(200).send(pdf);
+    }
     const name = `lesalon-${req.query.file === 'full' ? 'full-backup' : req.query.file}-${backup.getBackupDateStamp()}.${file.extension}`;
     res.setHeader('Content-Type', file.type);
     res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
