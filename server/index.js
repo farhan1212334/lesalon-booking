@@ -8,6 +8,7 @@ const { formatDateOnly } = require('./date-format');
 const dns = require('dns');
 const { validateEmail, validatePhone } = require('./contact-validation');
 const { getSalonHoliday } = require('./holidays');
+const backup = require('./backup');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -782,6 +783,17 @@ async function runDatabaseSetup(db) {
       request_count INTEGER NOT NULL DEFAULT 1,
       window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS backup_log (
+      id BIGSERIAL PRIMARY KEY,
+      reason VARCHAR(20) NOT NULL,
+      succeeded BOOLEAN NOT NULL,
+      appointment_count INTEGER,
+      sent_to VARCHAR(320),
+      error VARCHAR(500),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS backup_log_created_at_idx
+      ON backup_log (created_at DESC);
   `);
   // Database-level guarantee that two confirmed appointments can never overlap,
   // even under simultaneous requests. Skipped with a warning (instead of taking
@@ -1428,6 +1440,220 @@ app.get(['/api/admin/appointments', '/api/admin-appointments'], requireAdmin, as
   }
 });
 
+// ---------------------------------------------------------------------------
+// Backups and exports
+// ---------------------------------------------------------------------------
+
+function getBackupRecipient() {
+  return (process.env.BACKUP_EMAIL || process.env.ADMIN_EMAIL || process.env.SALON_NOTIFICATION_EMAIL || '')
+    .trim()
+    .toLowerCase();
+}
+
+// Separate from sendBrevoEmail so the customer and salon emails are untouched.
+async function sendBrevoBackupEmail({ to, subject, htmlContent, attachments }) {
+  const apiKey = process.env.BREVO_API_KEY;
+  const senderEmail = process.env.SENDER_EMAIL || process.env.SMTP_EMAIL;
+  if (!apiKey || !senderEmail) {
+    throw new Error('Missing BREVO_API_KEY or SENDER_EMAIL in the backend environment.');
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'api-key': apiKey,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { name: 'Le Salon NYC Booking Backup', email: senderEmail },
+        to: [{ email: to }],
+        subject,
+        htmlContent,
+        attachment: attachments.map(({ name, content }) => ({
+          name,
+          content: Buffer.from(content, 'utf8').toString('base64'),
+        })),
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const details = await response.text();
+      throw new Error(`Brevo rejected the backup email (HTTP ${response.status}): ${details.slice(0, 300)}`);
+    }
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function recordBackup(reason, succeeded, appointmentCount, sentTo, error) {
+  try {
+    await pool.query(
+      `INSERT INTO backup_log (reason, succeeded, appointment_count, sent_to, error)
+       VALUES ($1, $2, $3, $4, $5);`,
+      [reason, succeeded, appointmentCount, sentTo || null, error ? String(error).slice(0, 500) : null]
+    );
+    await pool.query("DELETE FROM backup_log WHERE created_at < NOW() - INTERVAL '180 days';");
+  } catch (logError) {
+    console.error('Could not record the backup result:', logError.message);
+  }
+}
+
+const BACKUP_REASON_LABELS = {
+  daily: 'Daily automatic backup',
+  manual: 'Backup requested from Admin',
+  'before-erase': 'Safety backup taken before erasing all appointments',
+};
+
+// Emails the salon a complete copy of the booking records as spreadsheet files.
+async function emailBackup(reason) {
+  const recipient = getBackupRecipient();
+  let appointmentCount = null;
+  try {
+    if (!recipient) throw new Error('BACKUP_EMAIL or ADMIN_EMAIL is not set in the backend environment.');
+    const data = await backup.collectBackupData(pool);
+    appointmentCount = data.appointments.length;
+    const stamp = backup.getBackupDateStamp();
+    const statusCounts = data.appointments.reduce((counts, row) => {
+      counts[row.status] = (counts[row.status] || 0) + 1;
+      return counts;
+    }, {});
+    const label = BACKUP_REASON_LABELS[reason] || 'Backup';
+    await sendBrevoBackupEmail({
+      to: recipient,
+      subject: `Le Salon NYC booking backup – ${stamp}${reason === 'before-erase' ? ' (before erase)' : ''}`,
+      htmlContent: `
+        <div style="font-family: Arial, sans-serif; color: #111; line-height: 1.5;">
+          <h2 style="margin: 0 0 12px;">${escapeHtml(label)}</h2>
+          <p>Attached is a complete copy of the booking records as of ${escapeHtml(formatLongDate(stamp))}.
+             The files open in Excel, Numbers, or Google Sheets.</p>
+          <ul>
+            <li><strong>Appointments:</strong> ${data.appointments.length}
+              (${statusCounts.confirmed || 0} upcoming, ${statusCounts.completed || 0} completed, ${statusCounts.canceled || 0} canceled)</li>
+            <li><strong>Customers:</strong> ${new Set(data.appointments.map((row) => String(row.email).toLowerCase())).size}</li>
+            <li><strong>Services:</strong> ${data.services.length}</li>
+          </ul>
+          <p style="color: #555; font-size: 13px;">Keep this email: it is your off-site copy of the salon's
+             appointment and customer records. It contains customer contact details, so please do not forward it.</p>
+        </div>`,
+      attachments: [
+        { name: `appointments-${stamp}.csv`, content: backup.buildAppointmentsCsv(data.appointments) },
+        { name: `customers-${stamp}.csv`, content: backup.buildCustomersCsv(data.appointments) },
+        { name: `services-${stamp}.csv`, content: backup.buildServicesCsv(data.services) },
+      ],
+    });
+    await recordBackup(reason, true, appointmentCount, recipient, null);
+    return { sentTo: recipient, appointmentCount };
+  } catch (error) {
+    console.error(`Backup email (${reason}) failed:`, error.message);
+    await recordBackup(reason, false, appointmentCount, recipient, error.message);
+    throw error;
+  }
+}
+
+function isAuthorizedCronRequest(req) {
+  const expectedSecret = process.env.CRON_SECRET;
+  if (!expectedSecret) return false;
+  const authorization = req.get('authorization') || '';
+  const supplied = Buffer.from(authorization.startsWith('Bearer ') ? authorization.slice(7) : '');
+  const expected = Buffer.from(expectedSecret);
+  return expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
+}
+
+const exportRateLimit = rateLimit(
+  'admin-export', 30, 15 * 60,
+  'Too many downloads. Please wait 15 minutes and try again.'
+);
+const backupEmailRateLimit = rateLimit(
+  'admin-backup-email', 5, 60 * 60,
+  'Too many backup emails requested. Please wait an hour and try again.'
+);
+
+const EXPORT_FILES = {
+  appointments: { extension: 'csv', type: 'text/csv; charset=utf-8', build: (data) => backup.buildAppointmentsCsv(data.appointments) },
+  customers: { extension: 'csv', type: 'text/csv; charset=utf-8', build: (data) => backup.buildCustomersCsv(data.appointments) },
+  services: { extension: 'csv', type: 'text/csv; charset=utf-8', build: (data) => backup.buildServicesCsv(data.services) },
+  full: { extension: 'json', type: 'application/json; charset=utf-8', build: (data) => backup.buildJsonBackup(data) },
+};
+
+app.get(['/api/admin/export', '/api/admin-export'], requireAdmin, exportRateLimit, async (req, res) => {
+  const file = EXPORT_FILES[req.query.file];
+  if (!file) {
+    return res.status(400).json({ error: 'Choose appointments, customers, services, or full.' });
+  }
+  try {
+    const data = await backup.collectBackupData(pool);
+    const name = `lesalon-${req.query.file === 'full' ? 'full-backup' : req.query.file}-${backup.getBackupDateStamp()}.${file.extension}`;
+    res.setHeader('Content-Type', file.type);
+    res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+    return res.status(200).send(file.build(data));
+  } catch (error) {
+    console.error('Admin export failed:', error.message);
+    return res.status(503).json({ error: 'The export is temporarily unavailable. Please try again.' });
+  }
+});
+
+app.get(['/api/admin/backup-status', '/api/admin-backup-status'], requireAdmin, async (_req, res) => {
+  try {
+    const [log, counts] = await Promise.all([
+      pool.query(
+        `SELECT reason, succeeded, appointment_count, sent_to, error, created_at
+         FROM backup_log ORDER BY created_at DESC LIMIT 10;`
+      ),
+      pool.query(
+        `SELECT COUNT(*)::INTEGER AS appointments,
+                COUNT(DISTINCT LOWER(email))::INTEGER AS customers
+         FROM booking_appointments;`
+      ),
+    ]);
+    return res.status(200).json({
+      recipient: getBackupRecipient(),
+      emailConfigured: Boolean(process.env.BREVO_API_KEY && (process.env.SENDER_EMAIL || process.env.SMTP_EMAIL) && getBackupRecipient()),
+      dailyBackupConfigured: Boolean(process.env.CRON_SECRET),
+      totals: counts.rows[0],
+      history: log.rows.map((row) => ({
+        reason: row.reason,
+        succeeded: row.succeeded,
+        appointmentCount: row.appointment_count,
+        sentTo: row.sent_to,
+        error: row.error,
+        createdAt: row.created_at,
+      })),
+    });
+  } catch (error) {
+    console.error('Backup status failed:', error.message);
+    return res.status(503).json({ error: 'Backup status is temporarily unavailable. Please try again.' });
+  }
+});
+
+app.post(['/api/admin/backup-email', '/api/admin-backup-email'], requireAdmin, backupEmailRateLimit, async (_req, res) => {
+  try {
+    const result = await emailBackup('manual');
+    return res.status(200).json(result);
+  } catch {
+    return res.status(502).json({ error: 'The backup email could not be sent. Check the Brevo settings, or use the download buttons instead.' });
+  }
+});
+
+app.get(['/api/cron/daily-backup', '/api/cron-daily-backup'], async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!process.env.CRON_SECRET) {
+    console.error('Daily backup cron is not configured: CRON_SECRET is missing.');
+    return res.status(503).json({ error: 'Daily backups are not configured.' });
+  }
+  if (!isAuthorizedCronRequest(req)) {
+    return res.status(401).json({ error: 'Unauthorized.' });
+  }
+  try {
+    const result = await emailBackup('daily');
+    return res.status(200).json({ success: true, appointmentCount: result.appointmentCount });
+  } catch {
+    return res.status(502).json({ success: false, error: 'The daily backup could not be sent.' });
+  }
+});
+
 const clearAppointmentsRateLimit = rateLimit(
   'admin-clear', 5, 15 * 60,
   'Too many attempts to erase appointments. Please wait 15 minutes.'
@@ -1442,6 +1668,15 @@ app.delete(['/api/admin/appointments', '/api/admin-appointments'], requireAdmin,
   if (!configuredPin || !/^\d{6}$/.test(pin) ||
       !crypto.timingSafeEqual(Buffer.from(pin), Buffer.from(configuredPin))) {
     return res.status(401).json({ error: 'Enter the correct six-digit admin PIN to erase all appointments.' });
+  }
+  // Safety net: a full copy is emailed to the salon first. If that copy cannot
+  // be sent, nothing is erased.
+  try {
+    await emailBackup('before-erase');
+  } catch {
+    return res.status(502).json({
+      error: 'Nothing was erased: the safety backup email could not be sent first. Download a backup from the Backup tab, then try again.',
+    });
   }
   try {
     const result = await pool.query('DELETE FROM booking_appointments;');

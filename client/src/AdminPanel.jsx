@@ -650,6 +650,186 @@ function ServiceManagementView() {
   );
 }
 
+const BACKUP_DOWNLOADS = [
+  { file: 'appointments', label: 'Appointments', detail: 'Every appointment: date, time, services, status, customer contact details, and notes.' },
+  { file: 'customers', label: 'Customers', detail: 'One row per customer with their visit counts and latest contact details.' },
+  { file: 'services', label: 'Services', detail: 'The full service menu, including archived services.' },
+  { file: 'full', label: 'Complete backup (JSON)', detail: 'An exact copy of all records, used to restore the system if ever needed.' },
+];
+
+const BACKUP_REASON_TEXT = {
+  daily: 'Daily automatic',
+  manual: 'Sent from Admin',
+  'before-erase': 'Before erase',
+};
+
+async function downloadAdminFile(file) {
+  let response;
+  try {
+    response = await fetch(`/api/admin-export?file=${encodeURIComponent(file)}`, { credentials: 'same-origin' });
+  } catch {
+    throw new Error('Could not connect to the booking server. Try again when the connection is available.');
+  }
+  if (!response.ok) {
+    const result = await response.json().catch(() => ({}));
+    throw new Error(result.error || `The download could not be completed (HTTP ${response.status}).`);
+  }
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const name = /filename="([^"]+)"/.exec(disposition)?.[1] || `lesalon-${file}.csv`;
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+function formatBackupTime(value) {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
+  }).format(new Date(value));
+}
+
+function BackupView() {
+  const [status, setStatus] = useState(null);
+  const [statusError, setStatusError] = useState('');
+  const [downloading, setDownloading] = useState('');
+  const [emailing, setEmailing] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setStatusError('');
+    adminRequest('/api/admin-backup-status', { signal: controller.signal })
+      .then(setStatus)
+      .catch((error) => {
+        if (error.name !== 'AbortError') setStatusError(error.message);
+      });
+    return () => controller.abort();
+  }, [reloadKey]);
+
+  const handleDownload = async (file) => {
+    setDownloading(file);
+    setActionError('');
+    setFeedback('');
+    try {
+      await downloadAdminFile(file);
+      setFeedback('Download started. Check your Downloads folder.');
+    } catch (error) {
+      setActionError(error.message);
+    } finally {
+      setDownloading('');
+    }
+  };
+
+  const handleEmailBackup = async () => {
+    setEmailing(true);
+    setActionError('');
+    setFeedback('');
+    try {
+      const result = await adminRequest('/api/admin-backup-email', { method: 'POST', body: '{}' });
+      setFeedback(`Backup of ${result.appointmentCount} appointment${result.appointmentCount === 1 ? '' : 's'} emailed to ${result.sentTo}.`);
+    } catch (error) {
+      setActionError(error.message);
+    } finally {
+      setEmailing(false);
+      setReloadKey((key) => key + 1);
+    }
+  };
+
+  const lastSuccess = status?.history.find((entry) => entry.succeeded);
+  const lastEntry = status?.history[0];
+
+  return (
+    <div className="admin-backup">
+      {feedback && <div className="status-alert alert-success" role="status">{feedback}</div>}
+      {actionError && <div className="status-alert alert-warning" role="alert">{actionError}</div>}
+
+      <section className="card-box admin-backup-card">
+        <h3 className="font-serif">Automatic backups</h3>
+        {statusError && <div className="status-alert alert-warning" role="alert">{statusError}</div>}
+        {!status && !statusError && <p role="status">Loading backup status…</p>}
+        {status && (
+          <>
+            <p>
+              Every day, a complete copy of the appointment, customer, and service records is emailed to{' '}
+              <strong>{status.recipient || 'no address (set ADMIN_EMAIL or BACKUP_EMAIL)'}</strong> as spreadsheet files.
+              A copy is also emailed automatically before “Clear all appointments” erases anything.
+            </p>
+            {(!status.emailConfigured || !status.dailyBackupConfigured) && (
+              <div className="status-alert alert-warning" role="alert">
+                {!status.emailConfigured
+                  ? 'Backup emails are not configured: the Brevo settings or the recipient address are missing.'
+                  : 'Daily backups need CRON_SECRET to be set in the Vercel environment variables.'}
+              </div>
+            )}
+            <dl className="admin-backup-stats">
+              <div><dt>Appointments stored</dt><dd>{status.totals.appointments}</dd></div>
+              <div><dt>Customers stored</dt><dd>{status.totals.customers}</dd></div>
+              <div>
+                <dt>Last successful backup</dt>
+                <dd>{lastSuccess ? formatBackupTime(lastSuccess.createdAt) : 'None yet'}</dd>
+              </div>
+            </dl>
+            {lastEntry && !lastEntry.succeeded && (
+              <div className="status-alert alert-warning" role="alert">
+                The most recent backup ({formatBackupTime(lastEntry.createdAt)}) failed. Use “Email a backup now” to retry, or download the files below.
+              </div>
+            )}
+            <button type="button" className="btn-primary" disabled={emailing} onClick={handleEmailBackup}>
+              {emailing ? 'Sending backup…' : 'Email a backup now'}
+            </button>
+            {status.history.length > 0 && (
+              <details className="admin-backup-history">
+                <summary>Recent backups</summary>
+                <ul>
+                  {status.history.map((entry, index) => (
+                    <li key={`${entry.createdAt}-${index}`}>
+                      <span className={entry.succeeded ? 'admin-backup-ok' : 'admin-backup-failed'}>
+                        {entry.succeeded ? 'Sent' : 'Failed'}
+                      </span>{' '}
+                      {formatBackupTime(entry.createdAt)} · {BACKUP_REASON_TEXT[entry.reason] || entry.reason}
+                      {entry.appointmentCount !== null && ` · ${entry.appointmentCount} appointments`}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </>
+        )}
+      </section>
+
+      <section className="card-box admin-backup-card">
+        <h3 className="font-serif">Download records</h3>
+        <p>Spreadsheet files open in Excel, Numbers, or Google Sheets. They contain customer contact details, so store them safely.</p>
+        <ul className="admin-backup-downloads">
+          {BACKUP_DOWNLOADS.map((item) => (
+            <li key={item.file}>
+              <div>
+                <strong>{item.label}</strong>
+                <span>{item.detail}</span>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={downloading !== ''}
+                onClick={() => handleDownload(item.file)}
+              >
+                {downloading === item.file ? 'Preparing…' : 'Download'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
 function AppointmentCalendar({
   appointments,
   mode,
@@ -1001,14 +1181,18 @@ export default function AdminPanel() {
       <div className="admin-toolbar">
         <div>
           <h2 className="font-serif">
-            {adminSection === 'customers' ? 'Customer history' : adminSection === 'services' ? 'Service catalog' : 'Appointments'}
+            {adminSection === 'customers' ? 'Customer history'
+              : adminSection === 'services' ? 'Service catalog'
+                : adminSection === 'backup' ? 'Backup & export' : 'Appointments'}
           </h2>
           <p>
             {adminSection === 'customers'
               ? 'Search customer records and review their appointment history.'
               : adminSection === 'services'
                 ? 'Manage the service menu shown to customers when they book.'
-                : 'Manage reservations saved in the booking database.'}
+                : adminSection === 'backup'
+                  ? 'Keep safe copies of the salon records and download them as spreadsheets.'
+                  : 'Manage reservations saved in the booking database.'}
           </p>
         </div>
         <div className="admin-toolbar-actions">
@@ -1054,10 +1238,19 @@ export default function AdminPanel() {
         >
           Services
         </button>
+        <button
+          type="button"
+          className={adminSection === 'backup' ? 'active' : ''}
+          aria-pressed={adminSection === 'backup'}
+          onClick={() => setAdminSection('backup')}
+        >
+          Backup
+        </button>
       </div>
 
       {adminSection === 'customers' && <CustomerHistoryView />}
       {adminSection === 'services' && <ServiceManagementView />}
+      {adminSection === 'backup' && <BackupView />}
 
       {adminSection === 'appointments' && (
         <>
@@ -1259,6 +1452,9 @@ export default function AdminPanel() {
               This permanently deletes every confirmed, completed, and canceled appointment, including customer contact details, notes, and appointment history. All booked time slots will be released. Your service catalog and admin settings will remain.
             </p>
             <p className="admin-clear-irreversible">This cannot be undone.</p>
+            <p className="admin-clear-backup-note">
+              A complete backup is emailed to the salon automatically before anything is erased. If that email cannot be sent, nothing is erased.
+            </p>
             <div className="form-field">
               <label className="form-label" htmlFor="adminClearPin">Enter your six-digit admin PIN to confirm</label>
               <input

@@ -98,6 +98,21 @@ rule, so concurrent submissions cannot create overlapping appointments.
 - Admin sign-in also pauses site-wide for 15 minutes after 30 failed PIN
   attempts across all networks, and erasing all appointments requires the PIN.
 
+## Backups and exports
+
+- **Admin → Backup** downloads appointments, customers, and services as CSV files
+  (open in Excel, Numbers, or Google Sheets), plus a complete JSON backup of both
+  database tables for a full restore.
+- **Daily automatic backup:** a Vercel cron (`/api/cron-daily-backup`, 09:00 UTC)
+  emails the three CSV files to `BACKUP_EMAIL`, or `ADMIN_EMAIL` when that is not
+  set. It uses the same `CRON_SECRET` as the reminder cron.
+- **Before "Clear all appointments"** a backup is emailed automatically. If that
+  email cannot be sent, nothing is erased.
+- Every backup attempt is recorded in the `backup_log` table (kept 180 days) and
+  shown in Admin → Backup.
+- Neon also keeps point-in-time history (Neon console → Backup & Restore) for
+  restoring the whole database to an earlier moment.
+
 ## Local development
 
 Start the API from `server` with `npm start`, then start the client from `client` with `npm run dev`. Vite proxies `/api` requests to `http://localhost:5000`. Configure the backend environment as described in `server/.env.example`.

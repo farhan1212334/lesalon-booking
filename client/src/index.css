@@ -1103,6 +1103,137 @@ body {
   font-weight: 700;
 }
 
+.admin-clear-dialog .admin-clear-backup-note {
+  margin-top: 10px;
+  font-size: 0.85rem;
+}
+
+.admin-backup {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.admin-backup-card {
+  display: grid;
+  gap: 12px;
+}
+
+.admin-backup-card h3 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.admin-backup-card p {
+  margin: 0;
+  color: var(--body-muted);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.admin-backup-card .btn-primary {
+  justify-self: start;
+  width: auto;
+  min-height: 46px;
+  padding: 0 20px;
+}
+
+.admin-backup-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.admin-backup-stats div {
+  padding: 12px 14px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: var(--bg-cream);
+}
+
+.admin-backup-stats dt {
+  color: var(--body-muted);
+  font-size: 0.8rem;
+}
+
+.admin-backup-stats dd {
+  margin: 4px 0 0;
+  color: var(--dark-charcoal);
+  font-weight: 700;
+}
+
+.admin-backup-history summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.admin-backup-history ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: var(--body-muted);
+  font-size: 0.9rem;
+  line-height: 1.7;
+}
+
+.admin-backup-ok {
+  color: #2f6b3a;
+  font-weight: 700;
+}
+
+.admin-backup-failed {
+  color: #a3341f;
+  font-weight: 700;
+}
+
+.admin-backup-downloads {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-backup-downloads li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+}
+
+.admin-backup-downloads li div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.admin-backup-downloads span {
+  color: var(--body-muted);
+  font-size: 0.85rem;
+}
+
+.admin-backup-downloads button {
+  flex: 0 0 auto;
+  width: auto;
+  min-height: 42px;
+  padding: 0 18px;
+}
+
+@media (max-width: 560px) {
+  .admin-backup-downloads li {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .admin-backup-downloads button,
+  .admin-backup-card .btn-primary {
+    width: 100%;
+  }
+}
+
 .admin-clear-dialog-actions {
   display: flex;
   justify-content: flex-end;
