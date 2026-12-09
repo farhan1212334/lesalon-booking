@@ -83,6 +83,21 @@ rule, so concurrent submissions cannot create overlapping appointments.
 - For many simultaneous visitors, use Neon's **pooled** connection string
   (host contains `-pooler`) as `DATABASE_URL`.
 
+## Performance and reliability
+
+- Cold starts skip schema setup when the database already matches the current
+  setup code (one query instead of the full CREATE/ALTER run).
+- The public service menu is cached at Vercel's edge for 10 seconds (plus 20
+  seconds stale-while-revalidate); Admin menu changes appear within ~30 seconds.
+- Fonts are self-hosted (Latin subset); the Admin panel is loaded only when the
+  Admin tab is opened.
+- Read requests time out after 20 seconds and retry twice on network errors or
+  502/503/504. Bookings and cancellations are never retried automatically.
+- `GET /api/health` reports `overlapProtection` (the database overlap constraint
+  is active) and `pooledConnection` (DATABASE_URL uses Neon's `-pooler` host).
+- Admin sign-in also pauses site-wide for 15 minutes after 30 failed PIN
+  attempts across all networks, and erasing all appointments requires the PIN.
+
 ## Local development
 
 Start the API from `server` with `npm start`, then start the client from `client` with `npm run dev`. Vite proxies `/api` requests to `http://localhost:5000`. Configure the backend environment as described in `server/.env.example`.

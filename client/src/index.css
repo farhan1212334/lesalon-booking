@@ -128,7 +128,7 @@ body {
     var(--bg-cream);
   color: var(--dark-charcoal);
   pointer-events: all;
-  animation: intro-splash-exit 3s ease-in-out forwards;
+  animation: intro-splash-exit 1.8s ease-in-out forwards;
 }
 
 .intro-splash-orbit {

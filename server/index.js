@@ -18,6 +18,7 @@ const ADMIN_SESSION_COOKIE = 'salon_admin_session';
 const ADMIN_SESSION_DURATION_MS = 8 * 60 * 60 * 1000;
 const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const ADMIN_LOGIN_MAX_FAILURES = 5;
+const ADMIN_LOGIN_GLOBAL_MAX_FAILURES = 30;
 const APPOINTMENT_REMINDER_LOCK_KEY = 1280267665;
 const DATABASE_INIT_LOCK_KEY = 1280267666;
 // Customers may cancel online only within this many hours after booking.
@@ -647,7 +648,35 @@ function sendAdminSessionCookie(req, res, token) {
     `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(token)}; Max-Age=${ADMIN_SESSION_DURATION_MS / 1000}; Path=/api; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`);
 }
 
+// Fingerprint of everything the schema setup does. When a database has already
+// been set up with this exact fingerprint, cold starts skip the CREATE/ALTER
+// work entirely (one quick query instead of a full setup), which makes the
+// first request after an idle period much faster. Any change to the setup code,
+// seeds, or migrations changes the fingerprint, so the setup runs once again.
+function getSchemaFingerprint() {
+  return `schema:${crypto.createHash('sha256')
+    .update(runDatabaseSetup.toString())
+    .update(applyServiceMigrations.toString())
+    .update(JSON.stringify(SERVICE_SEEDS))
+    .update(JSON.stringify(SERVICE_MIGRATIONS))
+    .digest('hex')
+    .slice(0, 32)}`;
+}
+
+async function isSchemaCurrent(fingerprint) {
+  try {
+    const result = await pool.query('SELECT 1 FROM schema_migrations WHERE id = $1;', [fingerprint]);
+    return result.rowCount > 0;
+  } catch (error) {
+    if (error.code === '42P01') return false; // schema_migrations does not exist yet
+    throw error;
+  }
+}
+
 async function initializeDatabase() {
+  const fingerprint = getSchemaFingerprint();
+  if (await isSchemaCurrent(fingerprint)) return;
+
   const client = await pool.connect();
   try {
     // Serialize schema setup so several serverless instances starting at the
@@ -658,6 +687,10 @@ async function initializeDatabase() {
     try {
       await client.query('SELECT pg_advisory_xact_lock($1);', [DATABASE_INIT_LOCK_KEY]);
       await runDatabaseSetup(client);
+      await client.query(
+        'INSERT INTO schema_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING;',
+        [fingerprint]
+      );
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
@@ -939,13 +972,23 @@ async function markElapsedAppointmentsCompleted(queryable = pool) {
 
 async function healthCheck(_req, res) {
   try {
-    await pool.query('SELECT 1');
+    const overlap = await pool.query(
+      "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'booking_appointments_no_overlap') AS present;"
+    );
+    let pooledConnection = false;
+    try {
+      pooledConnection = new URL(process.env.DATABASE_URL).hostname.includes('-pooler');
+    } catch {
+      pooledConnection = false;
+    }
     const senderConfigured = Boolean(process.env.SENDER_EMAIL || process.env.SMTP_EMAIL);
     const adminConfigured = Boolean(process.env.ADMIN_EMAIL || process.env.SALON_NOTIFICATION_EMAIL);
     const emailConfigured = Boolean(process.env.BREVO_API_KEY && senderConfigured && adminConfigured);
     res.status(200).json({
       status: 'ok',
       database: 'connected',
+      overlapProtection: overlap.rows[0].present,
+      pooledConnection,
       email: {
         configured: emailConfigured,
         apiKeyConfigured: Boolean(process.env.BREVO_API_KEY),
@@ -993,6 +1036,21 @@ app.post(['/api/admin/login', '/api/admin-login'], async (req, res) => {
       return res.status(429).json({ error: 'Too many incorrect PIN attempts. Please wait 15 minutes before trying again.' });
     }
 
+    // Site-wide guard: if many wrong PINs arrive from many different networks
+    // (a distributed guessing attack), pause all admin sign-ins for 15 minutes.
+    const recentFailures = await client.query(
+      `SELECT COALESCE(SUM(failed_attempts), 0)::INTEGER AS total
+       FROM admin_login_attempts
+       WHERE window_started_at > NOW() - INTERVAL '15 minutes';`
+    );
+    if (recentFailures.rows[0].total >= ADMIN_LOGIN_GLOBAL_MAX_FAILURES) {
+      await client.query('ROLLBACK');
+      console.warn('Admin sign-in paused: too many failed PIN attempts across all clients.');
+      return res.status(429).json({
+        error: 'Admin sign-in is temporarily paused because of many incorrect PIN attempts. Please try again in 15 minutes.',
+      });
+    }
+
     const pinMatches = crypto.timingSafeEqual(Buffer.from(pin), Buffer.from(configuredPin));
     if (!pinMatches) {
       const currentWindow = attempts &&
@@ -1000,7 +1058,8 @@ app.post(['/api/admin/login', '/api/admin-login'], async (req, res) => {
       const failures = currentWindow ? attempts.failed_attempts + 1 : 1;
       await client.query(
         `INSERT INTO admin_login_attempts (client_key, failed_attempts, window_started_at, locked_until)
-         VALUES ($1, $2, NOW(), CASE WHEN $2 >= $3 THEN NOW() + INTERVAL '15 minutes' ELSE NULL END)
+         VALUES ($1, $2::INTEGER, NOW(),
+                 CASE WHEN $2::INTEGER >= $3::INTEGER THEN NOW() + INTERVAL '15 minutes' ELSE NULL END)
          ON CONFLICT (client_key) DO UPDATE
            SET failed_attempts = EXCLUDED.failed_attempts,
                window_started_at = EXCLUDED.window_started_at,
@@ -1090,6 +1149,12 @@ app.get('/api/services', async (_req, res) => {
        WHERE active = TRUE
        ORDER BY id;`
     );
+    // The public menu is identical for everyone, so Vercel's edge cache may
+    // serve it for 10 seconds (and a slightly older copy for up to 20 more while
+    // it refreshes). Visitors on slow connections get it instantly, and Admin
+    // menu changes still appear within about 30 seconds. Browsers never cache it.
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+    res.setHeader('CDN-Cache-Control', 'public, s-maxage=10, stale-while-revalidate=20');
     return res.status(200).json({ services: result.rows.map(formatService) });
   } catch (error) {
     console.error('Public service catalog query failed:', error.message);
@@ -1363,8 +1428,21 @@ app.get(['/api/admin/appointments', '/api/admin-appointments'], requireAdmin, as
   }
 });
 
-app.delete(['/api/admin/appointments', '/api/admin-appointments'], requireAdmin, async (_req, res) => {
+const clearAppointmentsRateLimit = rateLimit(
+  'admin-clear', 5, 15 * 60,
+  'Too many attempts to erase appointments. Please wait 15 minutes.'
+);
+
+// Erasing every record is irreversible, so the admin PIN must be entered again
+// even with a valid session (protects against a hijacked or unattended session).
+app.delete(['/api/admin/appointments', '/api/admin-appointments'], requireAdmin, clearAppointmentsRateLimit, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
+  const configuredPin = getAdminPin();
+  const pin = typeof req.body?.pin === 'string' ? req.body.pin : '';
+  if (!configuredPin || !/^\d{6}$/.test(pin) ||
+      !crypto.timingSafeEqual(Buffer.from(pin), Buffer.from(configuredPin))) {
+    return res.status(401).json({ error: 'Enter the correct six-digit admin PIN to erase all appointments.' });
+  }
   try {
     const result = await pool.query('DELETE FROM booking_appointments;');
     return res.status(200).json({ deletedCount: result.rowCount });

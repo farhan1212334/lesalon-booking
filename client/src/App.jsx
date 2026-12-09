@@ -1,25 +1,86 @@
-import React, { useEffect, useState } from 'react';
-import AdminPanel from './AdminPanel.jsx';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { validateEmail, validatePhone } from './contactValidation.js';
 import { getSalonHoliday } from './holidays.js';
 
+// The admin panel is only downloaded when someone opens the Admin tab, so
+// customers load a smaller page.
+const AdminPanel = lazy(() => import('./AdminPanel.jsx'));
+
 const SALON_TIME_ZONE = 'America/New_York';
 
-async function apiRequest(path, options = {}) {
-  let response;
+// Network resilience for slow or unreliable mobile connections.
+const READ_TIMEOUT_MS = 20000;
+const WRITE_TIMEOUT_MS = 60000;
+const READ_RETRY_DELAYS_MS = [700, 2000];
+const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+
+function wait(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const timeoutId = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timeoutId);
+      reject(new DOMException('Aborted', 'AbortError'));
+    }, { once: true });
+  });
+}
+
+// One fetch attempt with a timeout. A caller's own abort is passed through as
+// an AbortError; a timeout is reported as a connection problem.
+async function fetchWithTimeout(path, options, timeoutMs) {
+  const controller = new AbortController();
+  const callerSignal = options.signal;
+  const abortFromCaller = () => controller.abort();
+  if (callerSignal?.aborted) controller.abort();
+  callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   try {
-    response = await fetch(path, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        ...options.headers,
-      },
-    });
+    return await fetch(path, { ...options, signal: controller.signal });
   } catch (error) {
-    if (error.name === 'AbortError') throw error;
-    throw new Error(
-      'Could not connect to the booking server. Check your internet connection and try again.'
-    );
+    if (callerSignal?.aborted) throw error;
+    const networkError = new Error(timedOut
+      ? 'The connection is slow and the booking server did not respond in time. Please try again.'
+      : 'Could not connect to the booking server. Check your internet connection and try again.');
+    networkError.isNetworkError = true;
+    throw networkError;
+  } finally {
+    clearTimeout(timeoutId);
+    callerSignal?.removeEventListener('abort', abortFromCaller);
+  }
+}
+
+async function apiRequest(path, options = {}) {
+  const method = (options.method || 'GET').toUpperCase();
+  const isRead = method === 'GET';
+  const requestOptions = {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  };
+
+  // Reads are retried automatically on a dropped connection or a temporary
+  // server error. Bookings and cancellations are never retried automatically,
+  // so a slow connection can never submit the same request twice.
+  let response;
+  for (let attempt = 0; ; attempt += 1) {
+    const canRetry = isRead && attempt < READ_RETRY_DELAYS_MS.length;
+    try {
+      response = await fetchWithTimeout(path, requestOptions, isRead ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS);
+    } catch (error) {
+      if (error.name === 'AbortError' || !canRetry) throw error;
+      await wait(READ_RETRY_DELAYS_MS[attempt], options.signal);
+      continue;
+    }
+    if (canRetry && RETRYABLE_STATUSES.has(response.status)) {
+      await wait(READ_RETRY_DELAYS_MS[attempt], options.signal);
+      continue;
+    }
+    break;
   }
 
   const result = await response.json().catch(() => ({}));
@@ -178,10 +239,17 @@ const getMaxDateStr = () => {
 export default function App() {
   const [activeTab, setActiveTab] = useState('book'); // 'book' | 'manage' | 'admin'
   const [navigationError, setNavigationError] = useState('');
-  const [showIntroAnimation, setShowIntroAnimation] = useState(() => (
-    typeof window.matchMedia !== 'function'
-    || !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  ));
+  // The welcome animation plays once per browser visit (not on every reload)
+  // and is skipped for visitors who prefer reduced motion.
+  const [showIntroAnimation, setShowIntroAnimation] = useState(() => {
+    try {
+      if (window.sessionStorage.getItem('lesalon-intro-seen') === '1') return false;
+    } catch {
+      // Storage can be unavailable (e.g. strict private browsing); show it once.
+    }
+    return typeof window.matchMedia !== 'function'
+      || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
   const [hasStartedBooking, setHasStartedBooking] = useState(false);
   const [step, setStep] = useState(1);
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -197,7 +265,12 @@ export default function App() {
 
   useEffect(() => {
     if (!showIntroAnimation) return undefined;
-    const timeoutId = window.setTimeout(() => setShowIntroAnimation(false), 3000);
+    try {
+      window.sessionStorage.setItem('lesalon-intro-seen', '1');
+    } catch {
+      // Storage unavailable; the animation simply plays again next time.
+    }
+    const timeoutId = window.setTimeout(() => setShowIntroAnimation(false), 1800);
     return () => window.clearTimeout(timeoutId);
   }, [showIntroAnimation]);
 
@@ -217,7 +290,7 @@ export default function App() {
     const controller = new AbortController();
     setServicesLoading(true);
     setServicesError('');
-    apiRequest('/api/services', { signal: controller.signal, cache: 'no-store' })
+    apiRequest('/api/services', { signal: controller.signal })
       .then((result) => {
         setServices(result.services);
         setCategoryFilter((current) =>
@@ -584,7 +657,9 @@ export default function App() {
           <div className="status-alert alert-warning" role="alert">{navigationError}</div>
         )}
         {activeTab === 'admin' ? (
-          <AdminPanel />
+          <Suspense fallback={<section className="card-box admin-panel"><p role="status">Loading admin…</p></section>}>
+            <AdminPanel />
+          </Suspense>
         ) : activeTab === 'book' ? (
           !hasStartedBooking ? (
             <section className="welcome-page" aria-labelledby="product-intro-title">

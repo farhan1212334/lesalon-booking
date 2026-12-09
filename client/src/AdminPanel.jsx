@@ -776,6 +776,7 @@ export default function AdminPanel() {
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [clearingAppointments, setClearingAppointments] = useState(false);
   const [clearError, setClearError] = useState('');
+  const [clearPin, setClearPin] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
@@ -784,6 +785,7 @@ export default function AdminPanel() {
       if (event.key === 'Escape' && !clearingAppointments) {
         setShowClearConfirm(false);
         setClearError('');
+        setClearPin('');
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -938,7 +940,11 @@ export default function AdminPanel() {
     setClearError('');
     setListError('');
     try {
-      const result = await adminRequest('/api/admin-appointments', { method: 'DELETE' });
+      const result = await adminRequest('/api/admin-appointments', {
+        method: 'DELETE',
+        body: JSON.stringify({ pin: clearPin }),
+      });
+      setClearPin('');
       setAppointments([]);
       setSelectedAppointmentId(null);
       setOffset(0);
@@ -1234,7 +1240,7 @@ export default function AdminPanel() {
             aria-describedby="adminClearDescription"
             onKeyDown={(event) => {
               if (event.key !== 'Tab') return;
-              const buttons = event.currentTarget.querySelectorAll('button:not(:disabled)');
+              const buttons = event.currentTarget.querySelectorAll('button:not(:disabled), input:not(:disabled)');
               if (!buttons.length) return;
               const firstButton = buttons[0];
               const lastButton = buttons[buttons.length - 1];
@@ -1253,6 +1259,21 @@ export default function AdminPanel() {
               This permanently deletes every confirmed, completed, and canceled appointment, including customer contact details, notes, and appointment history. All booked time slots will be released. Your service catalog and admin settings will remain.
             </p>
             <p className="admin-clear-irreversible">This cannot be undone.</p>
+            <div className="form-field">
+              <label className="form-label" htmlFor="adminClearPin">Enter your six-digit admin PIN to confirm</label>
+              <input
+                id="adminClearPin"
+                className="form-input"
+                type="password"
+                inputMode="numeric"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                autoComplete="off"
+                value={clearPin}
+                disabled={clearingAppointments}
+                onChange={(event) => setClearPin(event.target.value.replace(/\D/g, '').slice(0, 6))}
+              />
+            </div>
             {clearError && <div className="status-alert alert-warning" role="alert">{clearError}</div>}
             <div className="admin-clear-dialog-actions">
               <button
@@ -1263,6 +1284,7 @@ export default function AdminPanel() {
                 onClick={() => {
                   setShowClearConfirm(false);
                   setClearError('');
+                  setClearPin('');
                 }}
               >
                 Keep appointments
@@ -1270,7 +1292,7 @@ export default function AdminPanel() {
               <button
                 type="button"
                 className="btn-danger"
-                disabled={clearingAppointments}
+                disabled={clearingAppointments || clearPin.length !== 6}
                 onClick={handleClearAppointments}
               >
                 {clearingAppointments ? 'Erasing records…' : 'Erase all appointments'}
