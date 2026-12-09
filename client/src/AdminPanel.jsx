@@ -654,7 +654,7 @@ const BACKUP_DOWNLOADS = [
   { file: 'appointments', label: 'Appointments', detail: 'Every appointment: date, time, services, status, customer contact details, and notes.' },
   { file: 'customers', label: 'Customers', detail: 'One row per customer with their visit counts and latest contact details.' },
   { file: 'services', label: 'Services', detail: 'The full service menu, including archived services.' },
-  { file: 'full', label: 'All records', detail: 'Everything in one document: upcoming appointments, the past week, customers, full history, and services.', otherLabel: 'JSON', otherDetail: 'Technical copy used to restore the system' },
+  { file: 'full', label: 'All records', detail: 'Everything in one document: upcoming appointments, the past week, customers, full history, and services.' },
 ];
 
 const BACKUP_REASON_TEXT = {
@@ -808,7 +808,7 @@ function BackupView() {
 
       <section className="card-box admin-backup-card">
         <h3 className="font-serif">Download records</h3>
-        <p>“Download PDF” gives a clean, printable document. The Excel files open in Excel, Numbers, or Google Sheets. They contain customer contact details, so store them safely.</p>
+        <p>Each download is a clean, printable PDF document. They contain customer contact details, so store them safely.</p>
         <ul className="admin-backup-downloads">
           {BACKUP_DOWNLOADS.map((item) => (
             <li key={item.file}>
@@ -824,15 +824,6 @@ function BackupView() {
                   onClick={() => handleDownload(item.file, 'pdf')}
                 >
                   {downloading === `${item.file}-pdf` ? 'Preparing…' : 'Download PDF'}
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={downloading !== ''}
-                  title={item.otherDetail || 'Spreadsheet file for Excel or Google Sheets'}
-                  onClick={() => handleDownload(item.file, 'file')}
-                >
-                  {downloading === `${item.file}-file` ? 'Preparing…' : (item.otherLabel || 'Excel')}
                 </button>
               </div>
             </li>
