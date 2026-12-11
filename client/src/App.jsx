@@ -130,8 +130,8 @@ function SalonIntroAnimation() {
       <div className="intro-splash-orbit intro-splash-orbit-two" aria-hidden="true" />
       <div className="intro-splash-content">
         <div className="intro-splash-emblem" aria-hidden="true"><span>LS</span></div>
-        <p className="intro-splash-title">Le Salon NYC</p>
-        <p className="intro-splash-subtitle">Exclusively Organic</p>
+        <p className="intro-splash-title">LE Salon NYC</p>
+        <p className="intro-splash-subtitle">EXCLUSIVELY ORGANIC</p>
         <span className="intro-splash-rule" aria-hidden="true" />
         <p className="intro-splash-message">A more natural beauty experience</p>
       </div>
@@ -618,8 +618,8 @@ export default function App() {
       <header className="app-header">
         <div className="header-container">
           <div className="brand-block">
-            <span className="brand-title">Le Salon NYC</span>
-            <span className="brand-subtitle">Exclusively Organic</span>
+            <span className="brand-title">LE Salon NYC</span>
+            <span className="brand-subtitle">EXCLUSIVELY ORGANIC</span>
           </div>
 
           <div className="tab-nav" role="tablist" aria-label="Salon navigation">
@@ -664,7 +664,10 @@ export default function App() {
           !hasStartedBooking ? (
             <section className="welcome-page" aria-labelledby="product-intro-title">
               <div className="welcome-heading">
-                <p className="product-eyebrow">Le Salon NYC · Exclusively Organic</p>
+                <div className="welcome-brand" aria-label="LE Salon NYC, Exclusively Organic">
+                  <span className="welcome-brand-name">LE Salon NYC</span>
+                  <span className="welcome-brand-tagline">EXCLUSIVELY ORGANIC</span>
+                </div>
                 <h1 id="product-intro-title">BEAUTIFUL HAIR. A MORE NATURAL CHOICE.</h1>
                 <p>Discover the products and treatments we use before you begin your appointment.</p>
               </div>
