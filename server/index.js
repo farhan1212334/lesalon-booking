@@ -271,6 +271,7 @@ const SALON_EMAIL_FOOTER = `
         Le Salon NYC · ${escapeHtml(SALON_ADDRESS)}<br>
         Phone: <a href="tel:2129496693">${escapeHtml(SALON_PHONE)}</a>
       </p>`;
+const BREVO_SENDER_EMAIL = 'info@lesalonnyc.com';
 
 // Confirms the email domain exists and can receive mail (MX record, or an
 // address record as the standard fallback). Only a definite "domain does not
@@ -307,17 +308,15 @@ async function emailDomainAcceptsMail(email) {
 }
 
 async function sendBrevoEmail({ to, subject, htmlContent }) {
-  const apiKey = process.env.BREVO_API_KEY;
-  const senderEmail = process.env.SENDER_EMAIL || process.env.SMTP_EMAIL;
-  const replyToEmail = process.env.REPLY_TO_EMAIL ||
+  const apiKey = (process.env.BREVO_API_KEY || '').trim();
+  const replyToEmail = (process.env.REPLY_TO_EMAIL ||
     process.env.ADMIN_EMAIL ||
-    process.env.SALON_NOTIFICATION_EMAIL;
-  if (!apiKey || !senderEmail) {
-    throw new Error('Missing BREVO_API_KEY or SENDER_EMAIL in the backend environment.');
-  }
+    process.env.SALON_NOTIFICATION_EMAIL ||
+    '').trim();
+  if (!apiKey) throw new Error('Missing BREVO_API_KEY in the backend environment.');
 
   const payload = {
-    sender: { name: 'Le Salon NYC', email: senderEmail },
+    sender: { name: 'Le Salon NYC', email: BREVO_SENDER_EMAIL },
     to: [{ email: to }],
     subject,
     htmlContent,
@@ -1025,9 +1024,9 @@ async function healthCheck(_req, res) {
     } catch {
       pooledConnection = false;
     }
-    const senderConfigured = Boolean(process.env.SENDER_EMAIL || process.env.SMTP_EMAIL);
-    const adminConfigured = Boolean(process.env.ADMIN_EMAIL || process.env.SALON_NOTIFICATION_EMAIL);
-    const emailConfigured = Boolean(process.env.BREVO_API_KEY && senderConfigured && adminConfigured);
+    const senderConfigured = Boolean(BREVO_SENDER_EMAIL);
+    const adminConfigured = Boolean((process.env.ADMIN_EMAIL || process.env.SALON_NOTIFICATION_EMAIL || '').trim());
+    const emailConfigured = Boolean((process.env.BREVO_API_KEY || '').trim() && senderConfigured && adminConfigured);
     res.status(200).json({
       status: 'ok',
       database: 'connected',
@@ -1477,18 +1476,13 @@ app.get(['/api/admin/appointments', '/api/admin-appointments'], requireAdmin, as
 // ---------------------------------------------------------------------------
 
 function getBackupRecipient() {
-  return (process.env.BACKUP_EMAIL || process.env.ADMIN_EMAIL || process.env.SALON_NOTIFICATION_EMAIL || '')
-    .trim()
-    .toLowerCase();
+  return 'info@lesalonnyc.com';
 }
 
 // Separate from sendBrevoEmail so the customer and salon emails are untouched.
 async function sendBrevoBackupEmail({ to, subject, htmlContent, attachments }) {
-  const apiKey = process.env.BREVO_API_KEY;
-  const senderEmail = process.env.SENDER_EMAIL || process.env.SMTP_EMAIL;
-  if (!apiKey || !senderEmail) {
-    throw new Error('Missing BREVO_API_KEY or SENDER_EMAIL in the backend environment.');
-  }
+  const apiKey = (process.env.BREVO_API_KEY || '').trim();
+  if (!apiKey) throw new Error('Missing BREVO_API_KEY in the backend environment.');
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20000);
   try {
@@ -1500,7 +1494,7 @@ async function sendBrevoBackupEmail({ to, subject, htmlContent, attachments }) {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        sender: { name: 'Le Salon NYC Booking Backup', email: senderEmail },
+        sender: { name: 'Le Salon NYC Booking Backup', email: BREVO_SENDER_EMAIL },
         to: [{ email: to }],
         subject,
         htmlContent,
@@ -1661,7 +1655,10 @@ app.get(['/api/admin/backup-status', '/api/admin-backup-status'], requireAdmin, 
     ]);
     return res.status(200).json({
       recipient: getBackupRecipient(),
-      emailConfigured: Boolean(process.env.BREVO_API_KEY && (process.env.SENDER_EMAIL || process.env.SMTP_EMAIL) && getBackupRecipient()),
+      emailConfigured: Boolean(
+        (process.env.BREVO_API_KEY || '').trim() &&
+        getBackupRecipient()
+      ),
       dailyBackupConfigured: Boolean(process.env.CRON_SECRET),
       totals: counts.rows[0],
       history: log.rows.map((row) => ({

@@ -8,7 +8,7 @@ Add these environment variables to the Vercel project:
 
 - `DATABASE_URL` (required): PostgreSQL connection string.
 - `BREVO_API_KEY` (required for booking emails): Brevo API key.
-- `SENDER_EMAIL` (required for booking emails): verified sender email address.
+- Booking and backup emails use the verified Brevo sender `info@lesalonnyc.com`.
 - `ADMIN_EMAIL` (required for salon notifications): recipient for new bookings and customer-initiated cancellations.
 - `ADMIN_PIN` (required for the admin panel): exactly six digits. Sign-in is locked for 15 minutes after five incorrect attempts from the same client.
 - `CRON_SECRET` (required for appointment reminders): a long random secret used to authorize Vercel Cron requests.
@@ -106,7 +106,7 @@ rule, so concurrent submissions cannot create overlapping appointments.
 - **Weekly automatic backup:** a Vercel cron (`/api/cron-weekly-backup`, Mondays
   13:00 UTC, about 8–9 a.m. in New York) emails a large-print PDF (upcoming
   appointments, the past 7 days, customer directory, full history, service menu)
-  to `BACKUP_EMAIL`, or `ADMIN_EMAIL` when that is not set. It uses the same
+  to `info@lesalonnyc.com`. It uses the same
   `CRON_SECRET` as the reminder cron. "Email a backup now" sends the same PDF.
 - **Before "Clear all appointments"** the same PDF backup is emailed automatically. If that
   email cannot be sent, nothing is erased.
