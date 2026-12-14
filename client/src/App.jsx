@@ -615,7 +615,7 @@ export default function App() {
     <div>
       {showIntroAnimation && <SalonIntroAnimation />}
       {/* Header Bar */}
-      <header className="app-header">
+      <header className={`app-header ${activeTab === 'book' && !hasStartedBooking ? 'app-header-welcome' : ''}`}>
         <div className="header-container">
           <div className="brand-block">
             <span className="brand-title">LE Salon NYC</span>
