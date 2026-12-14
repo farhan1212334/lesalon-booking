@@ -941,6 +941,34 @@ const SERVICE_MIGRATIONS = [
       },
     ],
   },
+  {
+    id: '2026-12-match-treatment-add-on-catalog-names',
+    updates: [
+      {
+        name: 'Soothe Plus Treatment',
+        category: '',
+        isAddOn: true,
+      },
+      {
+        name: 'Aqua Boost Hair Mask Treatment',
+        alternateNames: ['Aqua Boost Treatment'],
+        category: '',
+        isAddOn: true,
+      },
+      {
+        name: 'Power Build Hair Mask Treatment',
+        alternateNames: ['Power Build Treatment'],
+        category: '',
+        isAddOn: true,
+      },
+      {
+        name: 'Power Build Revamp Treatment',
+        alternateNames: ['Power Build Revamp'],
+        category: '',
+        isAddOn: true,
+      },
+    ],
+  },
 ];
 
 async function applyServiceMigrations(db) {
