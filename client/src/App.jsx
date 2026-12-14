@@ -160,10 +160,6 @@ const STYLISTS_DATA = [
   { id: 'ashraf', name: 'Ashraf', title: 'Master Stylist & Founder' }
 ];
 
-// Treatments in this category are recommended as add-ons whenever a customer
-// selects any other service.
-const ADD_ON_CATEGORY = 'Shampoo & Conditioning Treatments';
-
 const COLOR_PRODUCT_FREE_FROM = [
   'AMMONIA',
   'PARABENS',
@@ -294,7 +290,7 @@ export default function App() {
       .then((result) => {
         setServices(result.services);
         setCategoryFilter((current) =>
-          current === 'All' || result.services.some((service) => service.category === current)
+          current === 'All' || result.services.some((service) => !service.isAddOn && service.category === current)
             ? current
             : 'All'
         );
@@ -313,7 +309,7 @@ export default function App() {
   }, [servicesReloadKey, activeTab]);
   
   // Calculate Cumulative Totals
-  const totalDuration = selectedServices.reduce((sum, s) => sum + s.duration, 0);
+  const totalDuration = selectedServices.reduce((sum, s) => sum + (s.isAddOn ? 0 : s.duration), 0);
   const totalPrice = selectedServices.reduce((sum, s) => sum + (s.price || 0), 0);
   const hasConsultationService = selectedServices.some(s => s.price === null);
 
@@ -405,17 +401,17 @@ export default function App() {
   const [cancelFeedback, setCancelFeedback] = useState(null);
   const [isCanceling, setIsCanceling] = useState(false);
 
-  const categories = ['All', ...new Set(services.map((service) => service.category))];
+  const categories = ['All', ...new Set(services.filter((service) => !service.isAddOn).map((service) => service.category))];
 
-  const filteredServices = categoryFilter === 'All'
-    ? services
-    : services.filter(s => s.category === categoryFilter);
+  const filteredServices = services.filter((service) => (
+    !service.isAddOn && (categoryFilter === 'All' || service.category === categoryFilter)
+  ));
 
-  // Recommended add-on treatments: shown once the customer picks any other service.
+  // Recommended add-on treatments are offered after the customer picks a service.
   const [showAddOnReminder, setShowAddOnReminder] = useState(false);
-  const addOnTreatments = services.filter((service) => service.category === ADD_ON_CATEGORY);
-  const hasBaseService = selectedServices.some((service) => service.category !== ADD_ON_CATEGORY);
-  const hasAddOnTreatment = selectedServices.some((service) => service.category === ADD_ON_CATEGORY);
+  const addOnTreatments = services.filter((service) => service.isAddOn);
+  const hasBaseService = selectedServices.some((service) => !service.isAddOn);
+  const hasAddOnTreatment = selectedServices.some((service) => service.isAddOn);
   const showAddOnPanel = hasBaseService && addOnTreatments.length > 0;
 
   const continueFromServices = () => {
@@ -796,7 +792,7 @@ export default function App() {
                           <div className="summary-tags">
                             {selectedServices.map(s => (
                               <span key={s.id} className="summary-tag">
-                                {s.name} ({s.duration}m)
+                                {s.name}{s.isAddOn ? '' : ` (${s.duration}m)`}
                               </span>
                             ))}
                           </div>
@@ -819,8 +815,8 @@ export default function App() {
                         <span className="addon-badge">Recommended Add-Ons</span>
                         <h3 id="addOnTitle" className="font-serif">Complete your service with a treatment</h3>
                         <p>
-                          Pair your service with one of our organic Shampoo &amp; Conditioning
-                          treatments for healthier, stronger, better-protected hair.
+                          Pair your service with one of our organic treatments for healthier,
+                          stronger, better-protected hair.
                         </p>
                       </div>
                       <div className="addon-list">
@@ -834,8 +830,7 @@ export default function App() {
                                   <span className="addon-description">{treatment.description}</span>
                                 )}
                                 <span className="addon-meta">
-                                  ⏱ +{treatment.duration} Mins
-                                  {treatment.price !== null ? ` • $${treatment.price}` : ''}
+                                  {treatment.price !== null ? `$${treatment.price}` : 'Upon consultation'}
                                   {treatment.priceSuffix ? ` ${treatment.priceSuffix}` : ''}
                                 </span>
                               </div>
@@ -917,8 +912,8 @@ export default function App() {
                   {showAddOnReminder && showAddOnPanel && !hasAddOnTreatment && (
                     <div className="addon-reminder" role="alertdialog" aria-labelledby="addOnReminderTitle">
                       <p id="addOnReminderTitle">
-                        <strong>Don't miss your treatment!</strong> Our Shampoo &amp; Conditioning
-                        treatments are recommended with your service. Would you like to add one?
+                        <strong>Don't miss your treatment!</strong> Our organic treatments are
+                        recommended with your service. Would you like to add one?
                       </p>
                       <div className="addon-reminder-actions">
                         <button type="button" className="btn-primary" onClick={scrollToAddOns}>

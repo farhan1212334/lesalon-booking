@@ -410,6 +410,7 @@ function ServiceManagementView() {
     duration: '60',
     active: true,
     description: '',
+    isAddOn: false,
   });
 
   useEffect(() => {
@@ -438,6 +439,7 @@ function ServiceManagementView() {
       duration: '60',
       active: true,
       description: '',
+      isAddOn: false,
     });
   };
 
@@ -449,9 +451,10 @@ function ServiceManagementView() {
       category: service.category,
       price: service.price === null ? '' : String(service.price),
       priceSuffix: service.priceSuffix,
-      duration: String(service.duration),
+      duration: service.isAddOn ? '30' : String(service.duration),
       description: service.description || '',
       active: service.active,
+      isAddOn: service.isAddOn,
     });
   };
 
@@ -520,17 +523,19 @@ function ServiceManagementView() {
                 required
               />
             </div>
-            <div className="form-field">
-              <label className="form-label" htmlFor="serviceCategory">Category</label>
-              <input
-                id="serviceCategory"
-                className="form-input"
-                value={form.category}
-                maxLength={60}
-                onChange={(event) => setForm((current) => ({ ...current, category: event.target.value }))}
-                required
-              />
-            </div>
+            {!form.isAddOn && (
+              <div className="form-field">
+                <label className="form-label" htmlFor="serviceCategory">Category</label>
+                <input
+                  id="serviceCategory"
+                  className="form-input"
+                  value={form.category}
+                  maxLength={60}
+                  onChange={(event) => setForm((current) => ({ ...current, category: event.target.value }))}
+                  required
+                />
+              </div>
+            )}
             <div className="form-field">
               <label className="form-label" htmlFor="servicePrice">Starting price (leave blank for consultation)</label>
               <input
@@ -555,20 +560,22 @@ function ServiceManagementView() {
                 onChange={(event) => setForm((current) => ({ ...current, priceSuffix: event.target.value }))}
               />
             </div>
-            <div className="form-field">
-              <label className="form-label" htmlFor="serviceDuration">Appointment duration (minutes)</label>
-              <input
-                id="serviceDuration"
-                className="form-input"
-                type="number"
-                min="15"
-                max="600"
-                step="15"
-                value={form.duration}
-                onChange={(event) => setForm((current) => ({ ...current, duration: event.target.value }))}
-                required
-              />
-            </div>
+            {!form.isAddOn && (
+              <div className="form-field">
+                <label className="form-label" htmlFor="serviceDuration">Appointment duration (minutes)</label>
+                <input
+                  id="serviceDuration"
+                  className="form-input"
+                  type="number"
+                  min="15"
+                  max="600"
+                  step="15"
+                  value={form.duration}
+                  onChange={(event) => setForm((current) => ({ ...current, duration: event.target.value }))}
+                  required
+                />
+              </div>
+            )}
             <div className="form-field admin-service-description-field">
               <label className="form-label" htmlFor="serviceDescription">
                 Description for customers (optional, {form.description.length}/300)
@@ -584,6 +591,19 @@ function ServiceManagementView() {
               />
             </div>
           </div>
+          <label className="admin-service-active">
+            <input
+              type="checkbox"
+              checked={form.isAddOn}
+              onChange={(event) => setForm((current) => ({
+                ...current,
+                isAddOn: event.target.checked,
+                category: event.target.checked ? '' : current.category,
+                duration: event.target.checked ? '30' : current.duration,
+              }))}
+            />
+            Add-on (no category or appointment time)
+          </label>
           {editingId && (
             <label className="admin-service-active">
               <input
@@ -624,12 +644,11 @@ function ServiceManagementView() {
                     {service.active ? 'Active' : 'Archived'}
                   </span>
                 </div>
-                <p>{service.category}</p>
+                <p>{service.isAddOn ? 'Add-on' : service.category}</p>
                 {service.description && <p className="admin-service-description">{service.description}</p>}
                 <p>
                   {service.price === null ? 'Upon consultation' : `$${service.price}${service.priceSuffix ? ` ${service.priceSuffix}` : ''}`}
-                  {' · '}
-                  {service.duration} minutes
+                  {!service.isAddOn && <> · {service.duration} minutes</>}
                 </p>
               </div>
               <div className="admin-service-item-actions">
