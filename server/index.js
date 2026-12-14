@@ -970,7 +970,7 @@ async function applyServiceMigrations(db) {
         ]
       );
       if (result.rowCount === 0) {
-        throw new Error(`Service migration ${migration.id} could not find "${update.name}".`);
+        console.warn(`Service migration ${migration.id} could not find "${update.name}"; continuing database initialization.`);
       }
     }
     for (const service of migration.services || []) {
