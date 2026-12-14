@@ -271,7 +271,7 @@ const SALON_EMAIL_FOOTER = `
         Le Salon NYC · ${escapeHtml(SALON_ADDRESS)}<br>
         Phone: <a href="tel:2129496693">${escapeHtml(SALON_PHONE)}</a>
       </p>`;
-const BREVO_SENDER_EMAIL = 'info@lesalonnyc.com';
+const SALON_EMAIL_ADDRESS = 'info@lesalonnyc.com';
 
 // Confirms the email domain exists and can receive mail (MX record, or an
 // address record as the standard fallback). Only a definite "domain does not
@@ -309,19 +309,15 @@ async function emailDomainAcceptsMail(email) {
 
 async function sendBrevoEmail({ to, subject, htmlContent }) {
   const apiKey = (process.env.BREVO_API_KEY || '').trim();
-  const replyToEmail = (process.env.REPLY_TO_EMAIL ||
-    process.env.ADMIN_EMAIL ||
-    process.env.SALON_NOTIFICATION_EMAIL ||
-    '').trim();
   if (!apiKey) throw new Error('Missing BREVO_API_KEY in the backend environment.');
 
   const payload = {
-    sender: { name: 'Le Salon NYC', email: BREVO_SENDER_EMAIL },
+    sender: { name: 'Le Salon NYC', email: SALON_EMAIL_ADDRESS },
     to: [{ email: to }],
     subject,
     htmlContent,
   };
-  if (replyToEmail) payload.replyTo = { email: replyToEmail };
+  payload.replyTo = { email: SALON_EMAIL_ADDRESS };
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
@@ -354,9 +350,6 @@ async function sendBrevoEmail({ to, subject, htmlContent }) {
 }
 
 async function sendBookingEmails(appointment) {
-  const adminEmail = (process.env.ADMIN_EMAIL || process.env.SALON_NOTIFICATION_EMAIL || '')
-    .trim()
-    .toLowerCase();
   const customerName = escapeHtml(appointment.fullName);
   const serviceNames = escapeHtml(appointment.serviceNames.join(', '));
   const stylistName = escapeHtml(appointment.stylistName);
@@ -405,13 +398,11 @@ async function sendBookingEmails(appointment) {
     },
     {
       recipient: 'admin',
-      send: () => adminEmail
-        ? sendBrevoEmail({
-          to: adminEmail,
-          subject: `New appointment — ${appointment.referenceCode}`,
-          htmlContent: salonHtml,
-        })
-        : Promise.reject(new Error('ADMIN_EMAIL is not set in the backend environment.')),
+      send: () => sendBrevoEmail({
+        to: SALON_EMAIL_ADDRESS,
+        subject: `New appointment — ${appointment.referenceCode}`,
+        htmlContent: salonHtml,
+      }),
     },
   ];
   const results = await Promise.all(deliveries.map(async ({ recipient, send }) => {
@@ -1024,8 +1015,8 @@ async function healthCheck(_req, res) {
     } catch {
       pooledConnection = false;
     }
-    const senderConfigured = Boolean(BREVO_SENDER_EMAIL);
-    const adminConfigured = Boolean((process.env.ADMIN_EMAIL || process.env.SALON_NOTIFICATION_EMAIL || '').trim());
+    const senderConfigured = Boolean(SALON_EMAIL_ADDRESS);
+    const adminConfigured = Boolean(SALON_EMAIL_ADDRESS);
     const emailConfigured = Boolean((process.env.BREVO_API_KEY || '').trim() && senderConfigured && adminConfigured);
     res.status(200).json({
       status: 'ok',
@@ -1034,7 +1025,7 @@ async function healthCheck(_req, res) {
       pooledConnection,
       email: {
         configured: emailConfigured,
-        apiKeyConfigured: Boolean(process.env.BREVO_API_KEY),
+        apiKeyConfigured: Boolean((process.env.BREVO_API_KEY || '').trim()),
         senderConfigured,
         adminConfigured,
       },
@@ -1476,7 +1467,7 @@ app.get(['/api/admin/appointments', '/api/admin-appointments'], requireAdmin, as
 // ---------------------------------------------------------------------------
 
 function getBackupRecipient() {
-  return 'info@lesalonnyc.com';
+  return SALON_EMAIL_ADDRESS;
 }
 
 // Separate from sendBrevoEmail so the customer and salon emails are untouched.
@@ -1494,7 +1485,7 @@ async function sendBrevoBackupEmail({ to, subject, htmlContent, attachments }) {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        sender: { name: 'Le Salon NYC Booking Backup', email: BREVO_SENDER_EMAIL },
+        sender: { name: 'Le Salon NYC Booking Backup', email: SALON_EMAIL_ADDRESS },
         to: [{ email: to }],
         subject,
         htmlContent,
@@ -1546,7 +1537,7 @@ async function emailBackup(reason) {
   const recipient = getBackupRecipient();
   let appointmentCount = null;
   try {
-    if (!recipient) throw new Error('BACKUP_EMAIL or ADMIN_EMAIL is not set in the backend environment.');
+    if (!recipient) throw new Error('The salon backup recipient is not configured.');
     const data = await backup.collectBackupData(pool);
     appointmentCount = data.appointments.length;
     const stamp = backup.getBackupDateStamp();
@@ -1934,18 +1925,9 @@ async function sendCancellationEmail(appointment) {
 }
 
 async function sendSalonCancellationNotification(appointment) {
-  const adminEmail = (process.env.ADMIN_EMAIL || process.env.SALON_NOTIFICATION_EMAIL || '')
-    .trim()
-    .toLowerCase();
-  if (!adminEmail) {
-    const error = 'ADMIN_EMAIL is not set in the backend environment.';
-    console.error(`Brevo salon cancellation notification failed for reference ${appointment.referenceCode}:`, error);
-    return { accepted: false, error };
-  }
-
   try {
     await sendBrevoEmail({
-      to: adminEmail,
+      to: SALON_EMAIL_ADDRESS,
       subject: `Customer canceled appointment — ${appointment.referenceCode}`,
       htmlContent: `
         <div style="font-family:Arial,sans-serif;color:#333;max-width:600px;margin:auto;padding:24px">

@@ -8,11 +8,9 @@ Add these environment variables to the Vercel project:
 
 - `DATABASE_URL` (required): PostgreSQL connection string.
 - `BREVO_API_KEY` (required for booking emails): Brevo API key.
-- Booking and backup emails use the verified Brevo sender `info@lesalonnyc.com`.
-- `ADMIN_EMAIL` (required for salon notifications): recipient for new bookings and customer-initiated cancellations.
+- Booking, salon notification, and backup emails use the verified `info@lesalonnyc.com` address.
 - `ADMIN_PIN` (required for the admin panel): exactly six digits. Sign-in is locked for 15 minutes after five incorrect attempts from the same client.
 - `CRON_SECRET` (required for appointment reminders): a long random secret used to authorize Vercel Cron requests.
-- `REPLY_TO_EMAIL` (optional): reply-to address.
 
 Do not set `VITE_API_BASE_URL`; the client calls `/api` on its own domain. Redeploy after updating the root directory or environment variables.
 Generate `CRON_SECRET` locally with
@@ -46,7 +44,7 @@ completed bookings, after confirming; this removes the associated customer
 appointment history and releases all booked time slots without deleting the
 service catalog or admin settings. When a customer cancels a reservation, the
 customer receives a confirmation and the salon receives a cancellation notice
-at `ADMIN_EMAIL` (or `SALON_NOTIFICATION_EMAIL` as a fallback).
+at `info@lesalonnyc.com`.
 Customers who accept the reservation policies receive one transactional email
 reminder on the day before a confirmed appointment. Vercel runs the reminder
 job daily at 14:00 UTC (approximately 9:00 or 10:00 a.m. in New York, depending
