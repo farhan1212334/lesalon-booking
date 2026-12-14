@@ -5,7 +5,6 @@ const express = require('express');
 const { Pool } = require('pg');
 const { getSlotAvailability, hasTimeConflict } = require('./booking-schedule');
 const { formatDateOnly } = require('./date-format');
-const { getServiceSelection } = require('./service-selection');
 const dns = require('dns');
 const { validateEmail, validatePhone } = require('./contact-validation');
 const { getSalonHoliday } = require('./holidays');
@@ -223,6 +222,24 @@ function validateSlot(dateString, startTime, duration) {
     return 'Choose an appointment time that has not passed in New York.';
   }
   return null;
+}
+
+function getServiceSelection(serviceIds, catalog) {
+  if (!Array.isArray(serviceIds) || serviceIds.length === 0 || serviceIds.length > catalog.length) {
+    return null;
+  }
+  if (serviceIds.some((id) => !Number.isInteger(id)) || new Set(serviceIds).size !== serviceIds.length) {
+    return null;
+  }
+  const services = serviceIds.map((id) => catalog.find((service) => service.id === id));
+  if (services.some((service) => !service)) return null;
+  return {
+    services,
+    duration: services.reduce((total, service) => total + service.duration, 0),
+    price: services.reduce((total, service) => total + (service.price || 0), 0),
+    consultationRequired: services.some((service) => service.price === null),
+    names: services.map((service) => service.name),
+  };
 }
 
 function normalizeGuest(body) {
@@ -476,24 +493,22 @@ function formatService(row) {
     category: row.category,
     price: row.price === null ? null : Number(row.price),
     priceSuffix: row.price_suffix,
-    duration: row.is_add_on === true ? null : row.duration_minutes,
+    duration: row.duration_minutes,
     active: row.active,
     description: row.description || '',
-    isAddOn: row.is_add_on === true,
   };
 }
 
 function normalizeService(body) {
   const name = typeof body.name === 'string' ? body.name.trim() : '';
-  const isAddOn = body.isAddOn === true;
-  const category = isAddOn ? '' : typeof body.category === 'string' ? body.category.trim() : '';
+  const category = typeof body.category === 'string' ? body.category.trim() : '';
   const priceSuffix = typeof body.priceSuffix === 'string' ? body.priceSuffix.trim() : '';
   const price = body.price === '' || body.price === null ? null : Number(body.price);
   const duration = Number(body.duration);
   if (name.length < 2 || name.length > 120) {
     return { error: 'Service name must be between 2 and 120 characters.' };
   }
-  if ((!isAddOn && category.length < 2) || category.length > 60) {
+  if (category.length < 2 || category.length > 60) {
     return { error: 'Service category must be between 2 and 60 characters.' };
   }
   if (price !== null && (!Number.isFinite(price) || price < 0 || price > 100000)) {
@@ -521,7 +536,6 @@ function normalizeService(body) {
       priceSuffix,
       duration,
       description,
-      isAddOn,
     },
   };
 }
@@ -721,7 +735,6 @@ async function runDatabaseSetup(db) {
       price_suffix VARCHAR(40) NOT NULL DEFAULT '',
       duration_minutes INTEGER NOT NULL CHECK (duration_minutes BETWEEN 15 AND 600),
       active BOOLEAN NOT NULL DEFAULT TRUE,
-      is_add_on BOOLEAN NOT NULL DEFAULT FALSE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
@@ -762,8 +775,6 @@ async function runDatabaseSetup(db) {
       ON booking_appointments (LOWER(email));
     ALTER TABLE booking_services
       ADD COLUMN IF NOT EXISTS description VARCHAR(300) NOT NULL DEFAULT '';
-    ALTER TABLE booking_services
-      ADD COLUMN IF NOT EXISTS is_add_on BOOLEAN NOT NULL DEFAULT FALSE;
     CREATE TABLE IF NOT EXISTS schema_migrations (
       id VARCHAR(100) PRIMARY KEY,
       applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -833,6 +844,37 @@ async function runDatabaseSetup(db) {
     );`
   );
   await applyServiceMigrations(db);
+  const restoreTreatmentCatalog = await db.query(
+    `INSERT INTO schema_migrations (id)
+     VALUES ('2026-12-restore-treatment-category')
+     ON CONFLICT (id) DO NOTHING
+     RETURNING id;`
+  );
+  if (restoreTreatmentCatalog.rowCount > 0) {
+    const addOnColumn = await db.query(
+      `SELECT 1
+       FROM information_schema.columns
+       WHERE table_name = 'booking_services' AND column_name = 'is_add_on';`
+    );
+    const names = [
+      'soothe plus treatment',
+      'aqua boost hair mask treatment',
+      'aqua boost treatment',
+      'power build hair mask treatment',
+      'power build treatment',
+      'power build revamp treatment',
+      'power build revamp',
+    ];
+    const updateQuery = addOnColumn.rowCount > 0
+      ? `UPDATE booking_services
+         SET category = $1, is_add_on = FALSE, updated_at = NOW()
+         WHERE LOWER(name) = ANY($2::TEXT[]);`
+      : `UPDATE booking_services
+         SET category = $1, updated_at = NOW()
+         WHERE LOWER(name) = ANY($2::TEXT[]);`;
+    const restored = await db.query(updateQuery, ['Shampoo & Conditioning Treatments', names]);
+    console.info(`Restored the original treatment category for ${restored.rowCount} services.`);
+  }
   console.log('Connected to PostgreSQL; booking table is ready.');
 }
 
@@ -914,61 +956,6 @@ const SERVICE_MIGRATIONS = [
       },
     ],
   },
-  {
-    id: '2026-12-mark-treatment-add-ons',
-    updates: [
-      {
-        name: 'Soothe Plus Treatment',
-        category: '',
-        isAddOn: true,
-      },
-      {
-        name: 'Aqua Boost Treatment',
-        category: '',
-        isAddOn: true,
-      },
-      {
-        name: 'Power Build Treatment',
-        category: '',
-        isAddOn: true,
-      },
-      {
-        name: 'Power Build Revamp',
-        alternateNames: ['Power Build Revamp Treatment'],
-        newName: 'Power Build Revamp Treatment',
-        category: '',
-        isAddOn: true,
-      },
-    ],
-  },
-  {
-    id: '2026-12-match-treatment-add-on-catalog-names',
-    updates: [
-      {
-        name: 'Soothe Plus Treatment',
-        category: '',
-        isAddOn: true,
-      },
-      {
-        name: 'Aqua Boost Hair Mask Treatment',
-        alternateNames: ['Aqua Boost Treatment'],
-        category: '',
-        isAddOn: true,
-      },
-      {
-        name: 'Power Build Hair Mask Treatment',
-        alternateNames: ['Power Build Treatment'],
-        category: '',
-        isAddOn: true,
-      },
-      {
-        name: 'Power Build Revamp Treatment',
-        alternateNames: ['Power Build Revamp'],
-        category: '',
-        isAddOn: true,
-      },
-    ],
-  },
 ];
 
 async function applyServiceMigrations(db) {
@@ -979,27 +966,12 @@ async function applyServiceMigrations(db) {
     );
     if (claimed.rowCount === 0) continue;
     for (const update of migration.updates || []) {
-      const result = await db.query(
+      await db.query(
         `UPDATE booking_services
-         SET price = COALESCE($2::NUMERIC, price),
-             description = COALESCE($3::VARCHAR, description),
-             category = COALESCE($4::VARCHAR, category),
-             is_add_on = COALESCE($5::BOOLEAN, is_add_on),
-             name = COALESCE($6::VARCHAR, name),
-             updated_at = NOW()
-         WHERE LOWER(name) = ANY($1::TEXT[]);`,
-        [
-          [update.name.toLowerCase(), ...(update.alternateNames || []).map((name) => name.toLowerCase())],
-          update.price ?? null,
-          update.description ?? null,
-          update.category ?? null,
-          update.isAddOn ?? null,
-          update.newName ?? null,
-        ]
+         SET price = $2::NUMERIC, description = $3::VARCHAR, updated_at = NOW()
+         WHERE LOWER(name) = LOWER($1::VARCHAR);`,
+        [update.name, update.price, update.description]
       );
-      if (result.rowCount === 0) {
-        console.warn(`Service migration ${migration.id} could not find "${update.name}"; continuing database initialization.`);
-      }
     }
     for (const service of migration.services || []) {
       await db.query(
@@ -1216,7 +1188,7 @@ app.get('/api/services', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const result = await pool.query(
-      `SELECT id, name, category, price, price_suffix, duration_minutes, active, description, is_add_on
+      `SELECT id, name, category, price, price_suffix, duration_minutes, active, description
        FROM booking_services
        WHERE active = TRUE
        ORDER BY id;`
@@ -1238,7 +1210,7 @@ app.get(['/api/admin/services', '/api/admin-services'], requireAdmin, async (_re
   res.setHeader('Cache-Control', 'no-store');
   try {
     const result = await pool.query(
-      `SELECT id, name, category, price, price_suffix, duration_minutes, active, description, is_add_on
+      `SELECT id, name, category, price, price_suffix, duration_minutes, active, description
        FROM booking_services
        ORDER BY active DESC, category, name, id;`
     );
@@ -1253,13 +1225,12 @@ app.post(['/api/admin/services', '/api/admin-services'], requireAdmin, async (re
   const normalized = normalizeService(req.body || {});
   if (normalized.error) return res.status(400).json({ error: normalized.error });
   try {
-    const { name, category, price, priceSuffix, duration, description, isAddOn } = normalized.value;
+    const { name, category, price, priceSuffix, duration, description } = normalized.value;
     const result = await pool.query(
-      `INSERT INTO booking_services
-         (name, category, price, price_suffix, duration_minutes, description, is_add_on)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING id, name, category, price, price_suffix, duration_minutes, active, description, is_add_on;`,
-      [name, category, price, priceSuffix, duration, description || '', isAddOn]
+      `INSERT INTO booking_services (name, category, price, price_suffix, duration_minutes, description)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, name, category, price, price_suffix, duration_minutes, active, description;`,
+      [name, category, price, priceSuffix, duration, description || '']
     );
     return res.status(201).json({ service: formatService(result.rows[0]) });
   } catch (error) {
@@ -1284,15 +1255,15 @@ app.put(['/api/admin/services/:id', '/api/admin-services/:id', '/api/admin-servi
   if (normalized.error) return res.status(400).json({ error: normalized.error });
   const active = typeof req.body.active === 'boolean' ? req.body.active : true;
   try {
-    const { name, category, price, priceSuffix, duration, description, isAddOn } = normalized.value;
+    const { name, category, price, priceSuffix, duration, description } = normalized.value;
     const result = await pool.query(
       `UPDATE booking_services
        SET name = $2, category = $3, price = $4, price_suffix = $5,
            duration_minutes = $6, active = $7,
-           description = COALESCE($8, description), is_add_on = $9, updated_at = NOW()
+           description = COALESCE($8, description), updated_at = NOW()
        WHERE id = $1
-       RETURNING id, name, category, price, price_suffix, duration_minutes, active, description, is_add_on;`,
-      [serviceId, name, category, price, priceSuffix, duration, active, description, isAddOn]
+       RETURNING id, name, category, price, price_suffix, duration_minutes, active, description;`,
+      [serviceId, name, category, price, priceSuffix, duration, active, description]
     );
     if (result.rowCount === 0) return res.status(404).json({ error: 'That service was not found.' });
     return res.status(200).json({ service: formatService(result.rows[0]) });
@@ -1312,7 +1283,7 @@ app.patch(['/api/admin/services/:id/archive', '/api/admin-services/:id/archive',
       `UPDATE booking_services
        SET active = FALSE, updated_at = NOW()
        WHERE id = $1 AND active = TRUE
-       RETURNING id, name, category, price, price_suffix, duration_minutes, active, description, is_add_on;`,
+       RETURNING id, name, category, price, price_suffix, duration_minutes, active, description;`,
       [serviceId]
     );
     if (result.rowCount === 0) return res.status(404).json({ error: 'That active service was not found.' });
@@ -1848,7 +1819,7 @@ app.post('/api/appointments', bookingRateLimit, async (req, res) => {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1), 0);', [date]);
     const catalogResult = await client.query(
-      `            SELECT id, name, category, price, price_suffix, duration_minutes, active, description, is_add_on
+      `      SELECT id, name, category, price, price_suffix, duration_minutes, active, description
       FROM booking_services
       WHERE active = TRUE AND id = ANY($1::INTEGER[])
       FOR SHARE;`,
