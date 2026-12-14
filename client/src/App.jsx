@@ -728,7 +728,7 @@ export default function App() {
               <div style={{ background: '#faf9f6', border: '1px solid #e7e3da', borderRadius: '14px', padding: '20px', textAlign: 'left', marginBottom: '24px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #efece6' }}>
                   <span style={{ color: '#6b6560', fontSize: '0.88rem' }}>Reference Code:</span>
-                  <strong style={{ fontFamily: 'monospace', fontSize: '1.2rem', color: '#c59b27' }}>{activeConfirmation.code}</strong>
+                  <strong style={{ fontFamily: 'monospace', fontSize: '1.2rem', color: 'var(--gold-primary)' }}>{activeConfirmation.code}</strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #efece6' }}>
                   <span style={{ color: '#6b6560', fontSize: '0.88rem' }}>Selected Services:</span>
@@ -780,7 +780,7 @@ export default function App() {
                   <div className="summary-drawer">
                     {selectedServices.length === 0 ? (
                       <div style={{ width: '100%', textAlign: 'center', padding: '4px 0' }}>
-                        <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#c59b27' }}>
+                        <div style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--gold-primary)' }}>
                           ✨ Choose Your Salon Services
                         </div>
                         <div style={{ fontSize: '0.8rem', color: '#6b6560', marginTop: '2px' }}>
@@ -802,7 +802,7 @@ export default function App() {
                           </div>
                         </div>
                         <div style={{ textAlign: 'right', minWidth: '110px' }}>
-                          <div style={{ fontSize: '1.2rem', fontWeight: 700, color: '#c59b27' }}>
+                          <div style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--gold-primary)' }}>
                             {hasConsultationService && totalPrice === 0 ? 'Consultation' : `$${totalPrice}${hasConsultationService ? ' +' : ''}`}
                           </div>
                           <div style={{ fontSize: '0.78rem', color: '#6b6560', fontWeight: 600 }}>
@@ -959,7 +959,7 @@ export default function App() {
                         <div
                           key={stylist.id}
                           className="service-card"
-                          style={{ cursor: 'pointer', border: isSelected ? '2px solid #c59b27' : '1px solid #e7e3da' }}
+                          style={{ cursor: 'pointer', border: isSelected ? '2px solid var(--gold-primary)' : '1px solid #e7e3da' }}
                           onClick={() => setSelectedStylist(stylist)}
                         >
                           <div>
