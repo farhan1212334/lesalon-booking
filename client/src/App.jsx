@@ -728,7 +728,7 @@ export default function App() {
               <div style={{ background: '#faf9f6', border: '1px solid #e7e3da', borderRadius: '14px', padding: '20px', textAlign: 'left', marginBottom: '24px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #efece6' }}>
                   <span style={{ color: '#6b6560', fontSize: '0.88rem' }}>Reference Code:</span>
-                  <strong style={{ fontFamily: 'monospace', fontSize: '1.2rem', color: 'var(--gold-primary)' }}>{activeConfirmation.code}</strong>
+                  <strong style={{ fontFamily: 'var(--font-sans)', fontSize: '1.2rem', color: 'var(--gold-primary)' }}>{activeConfirmation.code}</strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #efece6' }}>
                   <span style={{ color: '#6b6560', fontSize: '0.88rem' }}>Selected Services:</span>

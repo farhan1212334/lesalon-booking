@@ -1,13 +1,13 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-// Fonts are bundled with the site (Latin subset only) instead of loading from
-// Google Fonts, so pages render without waiting on a third-party server.
-import '@fontsource/inter/latin-400.css'
-import '@fontsource/inter/latin-500.css'
-import '@fontsource/inter/latin-600.css'
-import '@fontsource/inter/latin-700.css'
-import '@fontsource/playfair-display/latin-600.css'
-import '@fontsource/playfair-display/latin-700.css'
+// Open Sans is bundled locally to match the salon website without a
+// third-party font request.
+import '@fontsource/open-sans/latin-300.css'
+import '@fontsource/open-sans/latin-400.css'
+import '@fontsource/open-sans/latin-500.css'
+import '@fontsource/open-sans/latin-600.css'
+import '@fontsource/open-sans/latin-700.css'
+import '@fontsource/open-sans/latin-800.css'
 import App from './App.jsx'
 import './index.css'
 
