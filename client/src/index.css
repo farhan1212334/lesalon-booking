@@ -1268,6 +1268,17 @@ body {
   padding: 0 16px;
 }
 
+.admin-backup-downloads .admin-backup-download-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: auto;
+  min-height: 42px;
+  padding: 0 16px;
+  text-decoration: none;
+}
+
 @media (max-width: 560px) {
   .admin-backup-downloads li {
     align-items: stretch;
@@ -1278,7 +1289,8 @@ body {
     width: 100%;
   }
 
-  .admin-backup-downloads .admin-backup-download-actions button:first-child {
+  .admin-backup-downloads .admin-backup-download-actions button:first-child,
+  .admin-backup-downloads .admin-backup-download-actions a:first-child {
     flex: 1 1 auto;
   }
 }

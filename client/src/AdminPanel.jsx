@@ -664,30 +664,6 @@ const BACKUP_REASON_TEXT = {
   'before-erase': 'Before erase',
 };
 
-async function downloadAdminFile(file, format) {
-  let response;
-  try {
-    const formatQuery = format === 'pdf' ? '&format=pdf' : '';
-    response = await fetch(`/api/admin-export?file=${encodeURIComponent(file)}${formatQuery}`, { credentials: 'same-origin' });
-  } catch {
-    throw new Error('Could not connect to the booking server. Try again when the connection is available.');
-  }
-  if (!response.ok) {
-    const result = await response.json().catch(() => ({}));
-    throw new Error(result.error || `The download could not be completed (HTTP ${response.status}).`);
-  }
-  const disposition = response.headers.get('Content-Disposition') || '';
-  const name = /filename="([^"]+)"/.exec(disposition)?.[1] || `lesalon-${file}.${format === 'pdf' ? 'pdf' : 'csv'}`;
-  const url = URL.createObjectURL(await response.blob());
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-}
-
 function formatBackupTime(value) {
   return new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/New_York',
@@ -698,7 +674,6 @@ function formatBackupTime(value) {
 function BackupView() {
   const [status, setStatus] = useState(null);
   const [statusError, setStatusError] = useState('');
-  const [downloading, setDownloading] = useState('');
   const [emailing, setEmailing] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [actionError, setActionError] = useState('');
@@ -714,20 +689,6 @@ function BackupView() {
       });
     return () => controller.abort();
   }, [reloadKey]);
-
-  const handleDownload = async (file, format) => {
-    setDownloading(`${file}-${format}`);
-    setActionError('');
-    setFeedback('');
-    try {
-      await downloadAdminFile(file, format);
-      setFeedback('Download started. Check your Downloads folder.');
-    } catch (error) {
-      setActionError(error.message);
-    } finally {
-      setDownloading('');
-    }
-  };
 
   const handleEmailBackup = async () => {
     setEmailing(true);
@@ -817,14 +778,12 @@ function BackupView() {
                 <span>{item.detail}</span>
               </div>
               <div className="admin-backup-download-actions">
-                <button
-                  type="button"
+                <a
                   className="btn-primary"
-                  disabled={downloading !== ''}
-                  onClick={() => handleDownload(item.file, 'pdf')}
+                  href={`/api/admin-export?file=${encodeURIComponent(item.file)}&format=pdf`}
                 >
-                  {downloading === `${item.file}-pdf` ? 'Preparing…' : 'Download PDF'}
-                </button>
+                  Download PDF
+                </a>
               </div>
             </li>
           ))}

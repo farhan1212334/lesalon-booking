@@ -52,14 +52,24 @@ test('services csv and json backup include every record', () => {
   assert.equal(json.tables.booking_appointments[0].created_local, undefined);
 });
 
-test('weekly backup pdf is generated, including unusual characters and empty data', async () => {
+test('backup PDFs are generated for each admin download report', async () => {
   const { buildBackupPdf } = require('./backup-pdf');
-  const pdf = await buildBackupPdf({
+  const data = {
     appointments: [appointment({ full_name: 'Zoë Ślusarczyk 李', notes: 'Line one\nline two' })],
     services: [{ id: 1, name: 'Cut', category: 'Haircuts', price: '75', price_suffix: 'and up',
       duration_minutes: 60, active: true, description: '' }],
-  }, { today: '2026-12-09', generatedLabel: 'Wednesday, December 9, 2026 at 9:00 AM' });
-  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
-  const empty = await buildBackupPdf({ appointments: [], services: [] }, { today: '2026-12-09', generatedLabel: 'now' });
+  };
+  for (const report of ['appointments', 'customers', 'services', 'full']) {
+    const pdf = await buildBackupPdf(data, {
+      today: '2026-12-09',
+      generatedLabel: 'Wednesday, December 9, 2026 at 9:00 AM',
+      report,
+    });
+    assert.equal(pdf.subarray(0, 5).toString(), '%PDF-', `${report} report should be a PDF`);
+  }
+  const empty = await buildBackupPdf(
+    { appointments: [], services: [] },
+    { today: '2026-12-09', generatedLabel: 'now' }
+  );
   assert.equal(empty.subarray(0, 5).toString(), '%PDF-');
 });
