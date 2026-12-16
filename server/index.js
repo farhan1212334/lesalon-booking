@@ -10,6 +10,7 @@ const { validateEmail, validatePhone } = require('./contact-validation');
 const { getSalonHoliday } = require('./holidays');
 const backup = require('./backup');
 const { buildBackupPdf } = require('./backup-pdf');
+const { getServiceSelection } = require('./service-selection');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -222,24 +223,6 @@ function validateSlot(dateString, startTime, duration) {
     return 'Choose an appointment time that has not passed in New York.';
   }
   return null;
-}
-
-function getServiceSelection(serviceIds, catalog) {
-  if (!Array.isArray(serviceIds) || serviceIds.length === 0 || serviceIds.length > catalog.length) {
-    return null;
-  }
-  if (serviceIds.some((id) => !Number.isInteger(id)) || new Set(serviceIds).size !== serviceIds.length) {
-    return null;
-  }
-  const services = serviceIds.map((id) => catalog.find((service) => service.id === id));
-  if (services.some((service) => !service)) return null;
-  return {
-    services,
-    duration: services.reduce((total, service) => total + service.duration, 0),
-    price: services.reduce((total, service) => total + (service.price || 0), 0),
-    consultationRequired: services.some((service) => service.price === null),
-    names: services.map((service) => service.name),
-  };
 }
 
 function normalizeGuest(body) {
@@ -477,13 +460,15 @@ function formatAppointment(row) {
 }
 
 function formatService(row) {
+  const isProduct = Boolean(row.is_product);
   return {
     id: row.id,
     name: row.name,
     category: row.category,
     price: row.price === null ? null : Number(row.price),
     priceSuffix: row.price_suffix,
-    duration: row.duration_minutes,
+    duration: isProduct ? 0 : row.duration_minutes,
+    isProduct,
     active: row.active,
     description: row.description || '',
   };
@@ -494,7 +479,8 @@ function normalizeService(body) {
   const category = typeof body.category === 'string' ? body.category.trim() : '';
   const priceSuffix = typeof body.priceSuffix === 'string' ? body.priceSuffix.trim() : '';
   const price = body.price === '' || body.price === null ? null : Number(body.price);
-  const duration = Number(body.duration);
+  const isProduct = category.toLowerCase() === 'product';
+  const duration = isProduct ? 0 : Number(body.duration);
   if (name.length < 2 || name.length > 120) {
     return { error: 'Service name must be between 2 and 120 characters.' };
   }
@@ -507,7 +493,7 @@ function normalizeService(body) {
   if (priceSuffix.length > 40) {
     return { error: 'Price label must be 40 characters or fewer.' };
   }
-  if (!Number.isInteger(duration) || duration < 15 || duration > 600) {
+  if (!isProduct && (!Number.isInteger(duration) || duration < 15 || duration > 600)) {
     return { error: 'Service duration must be from 15 to 600 minutes.' };
   }
   // Description is optional; null means "not sent" so an update keeps the
@@ -525,6 +511,7 @@ function normalizeService(body) {
       price,
       priceSuffix,
       duration,
+      isProduct,
       description,
     },
   };
@@ -723,11 +710,18 @@ async function runDatabaseSetup(db) {
       category VARCHAR(60) NOT NULL,
       price NUMERIC(10, 2),
       price_suffix VARCHAR(40) NOT NULL DEFAULT '',
-      duration_minutes INTEGER NOT NULL CHECK (duration_minutes BETWEEN 15 AND 600),
+      duration_minutes INTEGER NOT NULL,
+      is_product BOOLEAN NOT NULL DEFAULT FALSE,
       active BOOLEAN NOT NULL DEFAULT TRUE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT booking_services_duration_minutes_check CHECK (
+        (is_product AND duration_minutes = 0)
+        OR (NOT is_product AND duration_minutes BETWEEN 15 AND 600)
+      )
     );
+    ALTER TABLE booking_services
+      ADD COLUMN IF NOT EXISTS is_product BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE booking_appointments
       ADD COLUMN IF NOT EXISTS reminder_sent_at TIMESTAMPTZ;
     DO $$
@@ -786,6 +780,23 @@ async function runDatabaseSetup(db) {
     CREATE INDEX IF NOT EXISTS backup_log_created_at_idx
       ON backup_log (created_at DESC);
   `);
+  const productDurationMigration = await db.query(
+    `INSERT INTO schema_migrations (id)
+     VALUES ('2026-12-product-duration-check')
+     ON CONFLICT (id) DO NOTHING
+     RETURNING id;`
+  );
+  if (productDurationMigration.rowCount > 0) {
+    await db.query(`
+      ALTER TABLE booking_services
+        DROP CONSTRAINT IF EXISTS booking_services_duration_minutes_check;
+      ALTER TABLE booking_services
+        ADD CONSTRAINT booking_services_duration_minutes_check CHECK (
+          (is_product AND duration_minutes = 0)
+          OR (NOT is_product AND duration_minutes BETWEEN 15 AND 600)
+        );
+    `);
+  }
   // Database-level guarantee that two confirmed appointments can never overlap,
   // even under simultaneous requests. Skipped with a warning (instead of taking
   // the API down) if the extension is unavailable or old data already overlaps.
@@ -946,6 +957,47 @@ const SERVICE_MIGRATIONS = [
       },
     ],
   },
+  {
+    id: '2026-12-control-hair-products',
+    services: [
+      {
+        name: 'Control Volume Mousse',
+        category: 'Product',
+        price: 25,
+        priceSuffix: '',
+        duration: 0,
+        isProduct: true,
+        description: 'Volume mousse is a unique natural soft hold styling product designed to give exceptional curl memory, anti-frizz and lustrous shine. Volume is suitable for all hair types.',
+      },
+      {
+        name: 'Control Shine',
+        category: 'Product',
+        price: 25,
+        priceSuffix: '',
+        duration: 0,
+        isProduct: true,
+        description: 'Shine is a unique blend of marigold and green tea oil creating a lightweight spray that gives outstanding shine, protection and anti-frizz.',
+      },
+      {
+        name: 'Control Glaze',
+        category: 'Product',
+        price: 25,
+        priceSuffix: '',
+        duration: 0,
+        isProduct: true,
+        description: 'Glaze is a unique natural soft hold product that gives exceptional memory and retention to your curls. This product provides anti-frizz with natural shine.',
+      },
+      {
+        name: 'Control Finishing Spray',
+        category: 'Product',
+        price: 25,
+        priceSuffix: '',
+        duration: 0,
+        isProduct: true,
+        description: 'Finale is a firm hold hairspray that contains a blend of natural proteins and conditioners to care for the hair, whilst also protecting it from the sun.',
+      },
+    ],
+  },
 ];
 
 async function applyServiceMigrations(db) {
@@ -965,12 +1017,14 @@ async function applyServiceMigrations(db) {
     }
     for (const service of migration.services || []) {
       await db.query(
-        `INSERT INTO booking_services (name, category, price, price_suffix, duration_minutes, description)
-         SELECT $1::VARCHAR, $2::VARCHAR, $3::NUMERIC, $4::VARCHAR, $5::INTEGER, $6::VARCHAR
+        `INSERT INTO booking_services
+          (name, category, price, price_suffix, duration_minutes, description, is_product)
+         SELECT $1::VARCHAR, $2::VARCHAR, $3::NUMERIC, $4::VARCHAR, $5::INTEGER, $6::VARCHAR, $7::BOOLEAN
          WHERE NOT EXISTS (
            SELECT 1 FROM booking_services WHERE LOWER(name) = LOWER($1::VARCHAR)
          );`,
-        [service.name, service.category, service.price, service.priceSuffix, service.duration, service.description]
+        [service.name, service.category, service.price, service.priceSuffix, service.duration,
+          service.description, service.isProduct === true]
       );
     }
     console.info(`Applied service catalog migration ${migration.id}.`);
@@ -1178,7 +1232,7 @@ app.get('/api/services', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const result = await pool.query(
-      `SELECT id, name, category, price, price_suffix, duration_minutes, active, description
+      `SELECT id, name, category, price, price_suffix, duration_minutes, is_product, active, description
        FROM booking_services
        WHERE active = TRUE
        ORDER BY id;`
@@ -1200,7 +1254,7 @@ app.get(['/api/admin/services', '/api/admin-services'], requireAdmin, async (_re
   res.setHeader('Cache-Control', 'no-store');
   try {
     const result = await pool.query(
-      `SELECT id, name, category, price, price_suffix, duration_minutes, active, description
+      `SELECT id, name, category, price, price_suffix, duration_minutes, is_product, active, description
        FROM booking_services
        ORDER BY active DESC, category, name, id;`
     );
@@ -1215,12 +1269,13 @@ app.post(['/api/admin/services', '/api/admin-services'], requireAdmin, async (re
   const normalized = normalizeService(req.body || {});
   if (normalized.error) return res.status(400).json({ error: normalized.error });
   try {
-    const { name, category, price, priceSuffix, duration, description } = normalized.value;
+    const { name, category, price, priceSuffix, duration, isProduct, description } = normalized.value;
     const result = await pool.query(
-      `INSERT INTO booking_services (name, category, price, price_suffix, duration_minutes, description)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id, name, category, price, price_suffix, duration_minutes, active, description;`,
-      [name, category, price, priceSuffix, duration, description || '']
+      `INSERT INTO booking_services
+        (name, category, price, price_suffix, duration_minutes, description, is_product)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id, name, category, price, price_suffix, duration_minutes, is_product, active, description;`,
+      [name, category, price, priceSuffix, duration, description || '', isProduct]
     );
     return res.status(201).json({ service: formatService(result.rows[0]) });
   } catch (error) {
@@ -1245,15 +1300,15 @@ app.put(['/api/admin/services/:id', '/api/admin-services/:id', '/api/admin-servi
   if (normalized.error) return res.status(400).json({ error: normalized.error });
   const active = typeof req.body.active === 'boolean' ? req.body.active : true;
   try {
-    const { name, category, price, priceSuffix, duration, description } = normalized.value;
+    const { name, category, price, priceSuffix, duration, isProduct, description } = normalized.value;
     const result = await pool.query(
       `UPDATE booking_services
        SET name = $2, category = $3, price = $4, price_suffix = $5,
-           duration_minutes = $6, active = $7,
-           description = COALESCE($8, description), updated_at = NOW()
+           duration_minutes = $6, active = $7, is_product = $8,
+           description = COALESCE($9, description), updated_at = NOW()
        WHERE id = $1
-       RETURNING id, name, category, price, price_suffix, duration_minutes, active, description;`,
-      [serviceId, name, category, price, priceSuffix, duration, active, description]
+       RETURNING id, name, category, price, price_suffix, duration_minutes, is_product, active, description;`,
+      [serviceId, name, category, price, priceSuffix, duration, active, isProduct, description]
     );
     if (result.rowCount === 0) return res.status(404).json({ error: 'That service was not found.' });
     return res.status(200).json({ service: formatService(result.rows[0]) });
@@ -1273,7 +1328,7 @@ app.patch(['/api/admin/services/:id/archive', '/api/admin-services/:id/archive',
       `UPDATE booking_services
        SET active = FALSE, updated_at = NOW()
        WHERE id = $1 AND active = TRUE
-       RETURNING id, name, category, price, price_suffix, duration_minutes, active, description;`,
+       RETURNING id, name, category, price, price_suffix, duration_minutes, is_product, active, description;`,
       [serviceId]
     );
     if (result.rowCount === 0) return res.status(404).json({ error: 'That active service was not found.' });
@@ -1807,15 +1862,19 @@ app.post('/api/appointments', bookingRateLimit, async (req, res) => {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1), 0);', [date]);
     const catalogResult = await client.query(
-      `      SELECT id, name, category, price, price_suffix, duration_minutes, active, description
+      `      SELECT id, name, category, price, price_suffix, duration_minutes, is_product, active, description
       FROM booking_services
       WHERE active = TRUE AND id = ANY($1::INTEGER[])
       FOR SHARE;`,
       [body.serviceIds]
     );
-    selection = getServiceSelection(body.serviceIds, catalogResult.rows.map(formatService));
+    const catalog = catalogResult.rows.map(formatService);
+    selection = getServiceSelection(body.serviceIds, catalog);
     if (!selection) {
       await client.query('ROLLBACK');
+      if (catalog.length === body.serviceIds.length && catalog.every((service) => service.isProduct)) {
+        return res.status(400).json({ error: 'Choose at least one service. Products can be added to a service booking.' });
+      }
       return res.status(400).json({ error: 'One or more selected services are no longer available. Refresh the service menu and try again.' });
     }
     const slotError = validateSlot(date, startTime, selection.duration);

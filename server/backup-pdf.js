@@ -462,7 +462,7 @@ async function buildBackupPdf(data, { today, generatedLabel, report = 'full' }) 
         service.price === null || service.price === undefined
           ? service.price_suffix
           : `$${Number(service.price)}${service.price_suffix ? ` ${service.price_suffix}` : ''}`,
-        `${service.duration_minutes} min`,
+        service.is_product ? '' : `${service.duration_minutes} min`,
         service.active ? 'Yes' : 'No (archived)',
       ]),
       'No services are saved.'

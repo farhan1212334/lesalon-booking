@@ -133,7 +133,7 @@ function AppointmentCard({ appointment, onCancel, isCanceling }) {
       <dl className="admin-appointment-details">
         <div><dt>Date & time</dt><dd>{appointment.date} · {appointment.startTime} – {appointment.endTime}</dd></div>
         <div><dt>Stylist</dt><dd>{appointment.stylistName}</dd></div>
-        <div><dt>Services</dt><dd>{appointment.serviceNames.join(', ')}</dd></div>
+        <div><dt>Services &amp; Products</dt><dd>{appointment.serviceNames.join(', ')}</dd></div>
         <div><dt>Estimate</dt><dd>${appointment.price}{appointment.consultationRequired ? ' + consultation' : ''}</dd></div>
         <div><dt>Email</dt><dd><a href={`mailto:${appointment.email}`}>{appointment.email}</a></dd></div>
         <div><dt>Phone</dt><dd><a href={`tel:${appointment.phone}`}>{appointment.phone}</a></dd></div>
@@ -411,6 +411,7 @@ function ServiceManagementView() {
     active: true,
     description: '',
   });
+  const isProductCategory = form.category.trim().toLowerCase() === 'product';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -527,7 +528,17 @@ function ServiceManagementView() {
                 className="form-input"
                 value={form.category}
                 maxLength={60}
-                onChange={(event) => setForm((current) => ({ ...current, category: event.target.value }))}
+                onChange={(event) => {
+                  const category = event.target.value;
+                  setForm((current) => ({
+                    ...current,
+                    category,
+                    duration: current.category.trim().toLowerCase() === 'product' &&
+                      category.trim().toLowerCase() !== 'product'
+                      ? '60'
+                      : current.duration,
+                  }));
+                }}
                 required
               />
             </div>
@@ -555,20 +566,22 @@ function ServiceManagementView() {
                 onChange={(event) => setForm((current) => ({ ...current, priceSuffix: event.target.value }))}
               />
             </div>
-            <div className="form-field">
-              <label className="form-label" htmlFor="serviceDuration">Appointment duration (minutes)</label>
-              <input
-                id="serviceDuration"
-                className="form-input"
-                type="number"
-                min="15"
-                max="600"
-                step="15"
-                value={form.duration}
-                onChange={(event) => setForm((current) => ({ ...current, duration: event.target.value }))}
-                required
-              />
-            </div>
+            {!isProductCategory && (
+              <div className="form-field">
+                <label className="form-label" htmlFor="serviceDuration">Appointment duration (minutes)</label>
+                <input
+                  id="serviceDuration"
+                  className="form-input"
+                  type="number"
+                  min="15"
+                  max="600"
+                  step="15"
+                  value={form.duration}
+                  onChange={(event) => setForm((current) => ({ ...current, duration: event.target.value }))}
+                  required
+                />
+              </div>
+            )}
             <div className="form-field admin-service-description-field">
               <label className="form-label" htmlFor="serviceDescription">
                 Description for customers (optional, {form.description.length}/300)
@@ -629,7 +642,7 @@ function ServiceManagementView() {
                 <p>
                   {service.price === null ? 'Upon consultation' : `$${service.price}${service.priceSuffix ? ` ${service.priceSuffix}` : ''}`}
                   {' · '}
-                  {service.duration} minutes
+                  {service.isProduct ? 'No appointment time' : `${service.duration} minutes`}
                 </p>
               </div>
               <div className="admin-service-item-actions">

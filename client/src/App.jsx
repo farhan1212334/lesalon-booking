@@ -313,9 +313,11 @@ export default function App() {
   }, [servicesReloadKey, activeTab]);
   
   // Calculate Cumulative Totals
-  const totalDuration = selectedServices.reduce((sum, s) => sum + s.duration, 0);
+  const selectedTimedServices = selectedServices.filter((service) => !service.isProduct);
+  const selectedServiceCount = selectedTimedServices.length;
+  const totalDuration = selectedTimedServices.reduce((sum, service) => sum + service.duration, 0);
   const totalPrice = selectedServices.reduce((sum, s) => sum + (s.price || 0), 0);
-  const hasConsultationService = selectedServices.some(s => s.price === null);
+  const hasConsultationService = selectedTimedServices.some(s => s.price === null);
 
   // Time Slot Schedule Generator
   const scheduleInfo = generateStartAndEndSlots(selectedDate, totalDuration);
@@ -414,7 +416,9 @@ export default function App() {
   // Recommended add-on treatments: shown once the customer picks any other service.
   const [showAddOnReminder, setShowAddOnReminder] = useState(false);
   const addOnTreatments = services.filter((service) => service.category === ADD_ON_CATEGORY);
-  const hasBaseService = selectedServices.some((service) => service.category !== ADD_ON_CATEGORY);
+  const hasBaseService = selectedServices.some((service) =>
+    !service.isProduct && service.category !== ADD_ON_CATEGORY
+  );
   const hasAddOnTreatment = selectedServices.some((service) => service.category === ADD_ON_CATEGORY);
   const showAddOnPanel = hasBaseService && addOnTreatments.length > 0;
 
@@ -731,7 +735,7 @@ export default function App() {
                   <strong style={{ fontFamily: 'var(--font-sans)', fontSize: '1.2rem', color: 'var(--gold-primary)' }}>{activeConfirmation.code}</strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #efece6' }}>
-                  <span style={{ color: '#6b6560', fontSize: '0.88rem' }}>Selected Services:</span>
+                  <span style={{ color: '#6b6560', fontSize: '0.88rem' }}>Selected Services &amp; Products:</span>
                   <strong style={{ fontSize: '0.88rem', maxWidth: '60%', textAlign: 'right' }}>{activeConfirmation.servicesList}</strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #efece6' }}>
@@ -758,17 +762,17 @@ export default function App() {
               <div className="stepper-container" role="navigation" aria-label="Booking steps">
                 <div className={`step-item ${step === 1 ? 'active' : step > 1 ? 'completed' : ''}`} onClick={() => setStep(1)}>
                   <div className="step-badge">{step > 1 ? '✓' : '1'}</div>
-                  <span>1. Services ({selectedServices.length})</span>
+                  <span>1. Services ({selectedServiceCount})</span>
                 </div>
-                <div className={`step-item ${step === 2 ? 'active' : step > 2 ? 'completed' : ''}`} onClick={() => selectedServices.length > 0 && setStep(2)}>
+                <div className={`step-item ${step === 2 ? 'active' : step > 2 ? 'completed' : ''}`} onClick={() => selectedServiceCount > 0 && setStep(2)}>
                   <div className="step-badge">{step > 2 ? '✓' : '2'}</div>
                   <span>2. Stylist</span>
                 </div>
-                <div className={`step-item ${step === 3 ? 'active' : step > 3 ? 'completed' : ''}`} onClick={() => selectedServices.length > 0 && setStep(3)}>
+                <div className={`step-item ${step === 3 ? 'active' : step > 3 ? 'completed' : ''}`} onClick={() => selectedServiceCount > 0 && setStep(3)}>
                   <div className="step-badge">{step > 3 ? '✓' : '3'}</div>
                   <span>3. Time Slots</span>
                 </div>
-                <div className={`step-item ${step === 4 ? 'active' : ''}`} onClick={() => selectedServices.length > 0 && selectedSlotIsAvailable && setStep(4)}>
+                <div className={`step-item ${step === 4 ? 'active' : ''}`} onClick={() => selectedServiceCount > 0 && selectedSlotIsAvailable && setStep(4)}>
                   <div className="step-badge">4</div>
                   <span>4. Confirm</span>
                 </div>
@@ -791,12 +795,12 @@ export default function App() {
                       <>
                         <div>
                           <div style={{ fontSize: '0.82rem', color: '#6b6560', fontWeight: 600 }}>
-                            Selected Services ({selectedServices.length})
+                            Selected Items ({selectedServices.length})
                           </div>
                           <div className="summary-tags">
                             {selectedServices.map(s => (
                               <span key={s.id} className="summary-tag">
-                                {s.name} ({s.duration}m)
+                                {s.isProduct ? `${s.name} (Product)` : `${s.name} (${s.duration}m)`}
                               </span>
                             ))}
                           </div>
@@ -893,7 +897,11 @@ export default function App() {
                           {service.description && (
                             <span className="service-description">{service.description}</span>
                           )}
-                          <span className="service-sub">⏱ {service.duration} Mins • {service.category}</span>
+                          <span className="service-sub">
+                            {service.isProduct
+                              ? 'Product • Available at the salon • No added appointment time'
+                              : `⏱ ${service.duration} Mins • ${service.category}`}
+                          </span>
                         </div>
                         <div className="service-action">
                           <span className="service-price">
@@ -935,12 +943,12 @@ export default function App() {
                     <button
                       type="button"
                       className="btn-primary"
-                      disabled={selectedServices.length === 0 || servicesLoading || Boolean(servicesError)}
+                      disabled={selectedServiceCount === 0 || servicesLoading || Boolean(servicesError)}
                       onClick={continueFromServices}
                     >
-                      {selectedServices.length === 0
+                      {selectedServiceCount === 0
                         ? 'Select at least 1 service to continue'
-                        : `Continue with ${selectedServices.length} Service${selectedServices.length > 1 ? 's' : ''} (${totalDuration} Mins) →`}
+                        : `Continue with ${selectedServiceCount} Service${selectedServiceCount > 1 ? 's' : ''} (${totalDuration} Mins) →`}
                     </button>
                   </div>
                   </div>
@@ -1103,7 +1111,7 @@ export default function App() {
                   <div className="card-box">
                     <div className="card-box-header">Reservation Summary</div>
                     <p style={{ fontSize: '0.9rem', marginBottom: '6px' }}>
-                      <strong>Services:</strong> {selectedServices.map(s => s.name).join(', ')}
+                      <strong>Services &amp; Products:</strong> {selectedServices.map(s => s.name).join(', ')}
                     </p>
                     <p style={{ fontSize: '0.9rem', marginBottom: '6px' }}>
                       <strong>Combined Duration & Cost:</strong> {totalDuration} Mins ({formatPriceEstimate(totalPrice, hasConsultationService)})

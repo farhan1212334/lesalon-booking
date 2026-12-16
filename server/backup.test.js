@@ -45,9 +45,13 @@ test('customers csv groups by email and keeps the latest contact details', () =>
 test('services csv and json backup include every record', () => {
   const service = { id: 1, name: 'Cut', category: 'Haircuts', price: null, price_suffix: 'upon consultation',
     duration_minutes: 60, active: false, description: '' };
+  const product = { id: 2, name: 'Control Volume Mousse', category: 'Product', price: '25', price_suffix: '',
+    duration_minutes: 0, is_product: true, active: true, description: 'Soft hold mousse.' };
   assert.match(buildServicesCsv([service]), /"No \(archived\)"/);
-  const json = JSON.parse(buildJsonBackup({ appointments: [appointment()], services: [service] }));
+  assert.match(buildServicesCsv([product]), /"2","Control Volume Mousse","Product","25","","","Yes","Soft hold mousse\."/);
+  const json = JSON.parse(buildJsonBackup({ appointments: [appointment()], services: [service, product] }));
   assert.equal(json.counts.appointments, 1);
+  assert.equal(json.tables.booking_services[1].is_product, true);
   assert.equal(json.tables.booking_appointments[0].reference_code, 'A1B2C3D4E5');
   assert.equal(json.tables.booking_appointments[0].created_local, undefined);
 });

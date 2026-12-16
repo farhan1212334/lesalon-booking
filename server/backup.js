@@ -46,7 +46,7 @@ async function collectBackupData(queryable) {
     ),
     queryable.query(
       `SELECT id, name, category, price::TEXT AS price, price_suffix, duration_minutes,
-              active, description, created_at, updated_at
+              is_product, active, description, created_at, updated_at
        FROM booking_services
        ORDER BY id;`
     ),
@@ -112,7 +112,7 @@ function buildServicesCsv(services) {
   return toCsv(
     ['ID', 'Name', 'Category', 'Price ($)', 'Price note', 'Duration (min)', 'Shown to customers', 'Description'],
     services.map((row) => [row.id, row.name, row.category, row.price ?? '', row.price_suffix,
-      row.duration_minutes, row.active ? 'Yes' : 'No (archived)', row.description])
+      row.is_product ? '' : row.duration_minutes, row.active ? 'Yes' : 'No (archived)', row.description])
   );
 }
 
