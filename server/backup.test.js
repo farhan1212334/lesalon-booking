@@ -30,6 +30,19 @@ test('appointments csv has a header row and readable times', () => {
   assert.match(lines[1], /"2026-12-01 10:00"/);
 });
 
+test('pickup exports show the pickup date and time without service duration details', () => {
+  const csv = buildAppointmentsCsv([appointment({
+    is_pickup: true,
+    stylist_id: 'pickup',
+    duration_minutes: 15,
+    end_minute: 615,
+    service_names: ['Control Volume Mousse'],
+  })]);
+  const lines = csv.trim().split('\r\n');
+  assert.match(lines[0], /"Booking type"/);
+  assert.match(lines[1], /"Product pick-up","2026-12-10","10:00 AM","","","Control Volume Mousse"/);
+});
+
 test('customers csv groups by email and keeps the latest contact details', () => {
   const csv = buildCustomersCsv([
     appointment(),

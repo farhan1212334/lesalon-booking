@@ -17,13 +17,23 @@ test('products add their price but no time to a timed service selection', () => 
     price: 65,
     consultationRequired: false,
     names: ['Blow dry', 'Control Volume Mousse'],
+    isPickup: false,
   });
 });
 
-test('products cannot be booked without at least one timed service', () => {
+test('product-only selections are valid pickup orders without service time', () => {
   const selection = getServiceSelection([1], [
     { id: 1, name: 'Control Volume Mousse', isProduct: true, duration: 0, price: 25 },
   ]);
 
-  assert.equal(selection, null);
+  assert.deepEqual(selection, {
+    services: [
+      { id: 1, name: 'Control Volume Mousse', isProduct: true, duration: 0, price: 25 },
+    ],
+    duration: 0,
+    price: 25,
+    consultationRequired: false,
+    names: ['Control Volume Mousse'],
+    isPickup: true,
+  });
 });

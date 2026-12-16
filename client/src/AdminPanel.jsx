@@ -131,9 +131,9 @@ function AppointmentCard({ appointment, onCancel, isCanceling }) {
         <strong className="admin-reference">{appointment.referenceCode}</strong>
       </div>
       <dl className="admin-appointment-details">
-        <div><dt>Date & time</dt><dd>{appointment.date} · {appointment.startTime} – {appointment.endTime}</dd></div>
-        <div><dt>Stylist</dt><dd>{appointment.stylistName}</dd></div>
-        <div><dt>Services &amp; Products</dt><dd>{appointment.serviceNames.join(', ')}</dd></div>
+        <div><dt>{appointment.isPickup ? 'Pick-up date & time' : 'Date & time'}</dt><dd>{appointment.date} · {appointment.startTime}{appointment.isPickup ? '' : ` – ${appointment.endTime}`}</dd></div>
+        {!appointment.isPickup && <div><dt>Stylist</dt><dd>{appointment.stylistName}</dd></div>}
+        <div><dt>{appointment.isPickup ? 'Products' : 'Services & products'}</dt><dd>{appointment.serviceNames.join(', ')}</dd></div>
         <div><dt>Estimate</dt><dd>${appointment.price}{appointment.consultationRequired ? ' + consultation' : ''}</dd></div>
         <div><dt>Email</dt><dd><a href={`mailto:${appointment.email}`}>{appointment.email}</a></dd></div>
         <div><dt>Phone</dt><dd><a href={`tel:${appointment.phone}`}>{appointment.phone}</a></dd></div>
@@ -146,7 +146,7 @@ function AppointmentCard({ appointment, onCancel, isCanceling }) {
           disabled={isCanceling}
           onClick={() => onCancel(appointment)}
         >
-          {isCanceling ? 'Canceling…' : 'Cancel appointment'}
+          {isCanceling ? 'Canceling…' : appointment.isPickup ? 'Cancel pick-up' : 'Cancel appointment'}
         </button>
       )}
     </article>
@@ -356,11 +356,11 @@ function CustomerHistoryView() {
                   return (
                     <article className="admin-customer-appointment" key={appointment.id}>
                       <div>
-                        <strong>{formatHistoryDate(appointment.date)} · {appointment.startTime}–{appointment.endTime}</strong>
+                        <strong>{formatHistoryDate(appointment.date)} · {appointment.startTime}{appointment.isPickup ? '' : `–${appointment.endTime}`}</strong>
                         <span className={`admin-status ${appointment.status}`}>{statusLabel}</span>
                       </div>
                       <p>{appointment.serviceNames.join(', ')}</p>
-                      <p>{appointment.stylistName} · Reference {appointment.referenceCode}</p>
+                      <p>{appointment.isPickup ? 'Product pick-up' : appointment.stylistName} · Reference {appointment.referenceCode}</p>
                       <p>Estimate: ${appointment.price}{appointment.consultationRequired ? ' + consultation' : ''}</p>
                     </article>
                   );
@@ -642,7 +642,7 @@ function ServiceManagementView() {
                 <p>
                   {service.price === null ? 'Upon consultation' : `$${service.price}${service.priceSuffix ? ` ${service.priceSuffix}` : ''}`}
                   {' · '}
-                  {service.isProduct ? 'No appointment time' : `${service.duration} minutes`}
+                  {service.isProduct ? 'Pickup item' : `${service.duration} minutes`}
                 </p>
               </div>
               <div className="admin-service-item-actions">
@@ -883,8 +883,8 @@ function AppointmentCalendar({
                     onClick={() => onSelectAppointment(selected ? null : appointment.id)}
                   >
                     <strong>{appointment.startTime} · {appointment.fullName}</strong>
-                    <span>{appointment.serviceNames.join(', ')}</span>
-                    <span>{appointment.stylistName}</span>
+                    <span>{appointment.isPickup ? 'Product pick-up: ' : ''}{appointment.serviceNames.join(', ')}</span>
+                    {!appointment.isPickup && <span>{appointment.stylistName}</span>}
                   </button>
                 );
               })}

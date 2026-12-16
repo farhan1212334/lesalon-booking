@@ -261,10 +261,12 @@ const APPOINTMENT_COLUMNS = [
 function appointmentRow(row) {
   return [
     formatDate(row.appointment_date),
-    `${formatMinute(row.start_minute)} – ${formatMinute(row.end_minute)}`,
+    row.is_pickup
+      ? formatMinute(row.start_minute)
+      : `${formatMinute(row.start_minute)} – ${formatMinute(row.end_minute)}`,
     row.full_name,
     `${row.phone}\n${row.email}`,
-    (row.service_names || []).join(', '),
+    `${row.is_pickup ? 'Product pick-up: ' : ''}${(row.service_names || []).join(', ')}`,
     row.notes || '',
   ];
 }
@@ -439,7 +441,7 @@ async function buildBackupPdf(data, { today, generatedLabel, report = 'full' }) 
         STATUS_LABELS[row.status] || row.status,
         row.full_name,
         row.phone,
-        (row.service_names || []).join(', '),
+        `${row.is_pickup ? 'Product pick-up: ' : ''}${(row.service_names || []).join(', ')}`,
         formatPrice(row),
       ]),
       'There are no appointments on record yet.'

@@ -105,6 +105,18 @@ function requestAvailability(date, duration, stylistId, signal) {
     }));
 }
 
+function requestPickupAvailability(date, signal) {
+  const params = new URLSearchParams({ date });
+  return apiRequest(`/api/pickup-availability?${params}`, { signal, cache: 'no-store' })
+    .then((result) => ({
+      bookedSlots: result.bookedSlots || [],
+      overlappingSlots: result.overlappingSlots || [],
+      pastSlots: result.pastSlots || [],
+      loading: false,
+      error: '',
+    }));
+}
+
 const EMPTY_AVAILABILITY = { bookedSlots: [], overlappingSlots: [], pastSlots: [], loading: false, error: '' };
 
 function getCurrentSalonMinutes() {
@@ -226,6 +238,29 @@ function generateStartAndEndSlots(dateString, totalDurationMinutes) {
   return { closed: false, slots };
 }
 
+function generatePickupSlots(dateString) {
+  if (!dateString) return { closed: false, slots: [] };
+  const dayOfWeek = getDayOfWeek(dateString);
+  if (dayOfWeek === 0) return { closed: true, reason: 'Sunday Closed', slots: [] };
+
+  const holiday = getSalonHoliday(dateString);
+  if (holiday) return { closed: true, reason: 'Holiday Closed', holidayName: holiday.name, slots: [] };
+
+  const closingMinute = (dayOfWeek === 6 ? 18 : 20) * 60;
+  const slots = [];
+  for (let startMinute = 10 * 60; startMinute < closingMinute; startMinute += 15) {
+    const start = formatMinutesTo12H(startMinute);
+    slots.push({
+      start,
+      end: formatMinutesTo12H(startMinute + 15),
+      label: start,
+      duration: 15,
+      startMinute,
+    });
+  }
+  return { closed: false, slots };
+}
+
 // Get Today's Date String (YYYY-MM-DD)
 const getTodayStr = () => getSalonDateString();
 
@@ -318,9 +353,13 @@ export default function App() {
   const totalDuration = selectedTimedServices.reduce((sum, service) => sum + service.duration, 0);
   const totalPrice = selectedServices.reduce((sum, s) => sum + (s.price || 0), 0);
   const hasConsultationService = selectedTimedServices.some(s => s.price === null);
+  const isPickupOnly = selectedServices.length > 0 && selectedTimedServices.length === 0;
+  const bookingStylistId = isPickupOnly ? 'pickup' : selectedStylist.id;
 
   // Time Slot Schedule Generator
-  const scheduleInfo = generateStartAndEndSlots(selectedDate, totalDuration);
+  const scheduleInfo = isPickupOnly
+    ? generatePickupSlots(selectedDate)
+    : generateStartAndEndSlots(selectedDate, totalDuration);
   const [selectedSlotObj, setSelectedSlotObj] = useState(null);
   const [availability, setAvailability] = useState(EMPTY_AVAILABILITY);
   const [availabilityRefreshKey, setAvailabilityRefreshKey] = useState(0);
@@ -346,14 +385,17 @@ export default function App() {
   }, [availability, selectedDate, totalDuration]);
 
   useEffect(() => {
-    if (totalDuration <= 0) {
+    if (selectedServices.length === 0) {
       setAvailability(EMPTY_AVAILABILITY);
       return undefined;
     }
 
     const controller = new AbortController();
     setAvailability({ ...EMPTY_AVAILABILITY, loading: true });
-    requestAvailability(selectedDate, totalDuration, selectedStylist.id, controller.signal)
+    const request = isPickupOnly
+      ? requestPickupAvailability(selectedDate, controller.signal)
+      : requestAvailability(selectedDate, totalDuration, bookingStylistId, controller.signal);
+    request
       .then(setAvailability)
       .catch((error) => {
         if (error.name !== 'AbortError') {
@@ -362,16 +404,19 @@ export default function App() {
       });
 
     return () => controller.abort();
-  }, [activeTab, step, selectedDate, totalDuration, selectedStylist.id, availabilityRefreshKey]);
+  }, [activeTab, step, selectedDate, selectedServices.length, totalDuration, isPickupOnly, bookingStylistId, availabilityRefreshKey]);
 
   useEffect(() => {
-    if (activeTab !== 'book' || step !== 3 || totalDuration <= 0) return undefined;
+    if (activeTab !== 'book' || step !== 3 || selectedServices.length === 0) return undefined;
 
     let controller;
     const refreshAvailability = () => {
       if (controller) controller.abort();
       controller = new AbortController();
-      requestAvailability(selectedDate, totalDuration, selectedStylist.id, controller.signal)
+      const request = isPickupOnly
+        ? requestPickupAvailability(selectedDate, controller.signal)
+        : requestAvailability(selectedDate, totalDuration, bookingStylistId, controller.signal);
+      request
         .then(setAvailability)
         .catch((error) => {
           if (error.name !== 'AbortError') {
@@ -385,7 +430,7 @@ export default function App() {
       clearInterval(intervalId);
       if (controller) controller.abort();
     };
-  }, [activeTab, step, selectedDate, totalDuration, selectedStylist.id]);
+  }, [activeTab, step, selectedDate, selectedServices.length, totalDuration, isPickupOnly, bookingStylistId]);
 
   // Guest Contact & Form State
   const [guest, setGuest] = useState({ fullName: '', email: '', phone: '', notes: '' });
@@ -422,7 +467,16 @@ export default function App() {
   const hasAddOnTreatment = selectedServices.some((service) => service.category === ADD_ON_CATEGORY);
   const showAddOnPanel = hasBaseService && addOnTreatments.length > 0;
 
+  useEffect(() => {
+    if (isPickupOnly && step === 2) setStep(3);
+  }, [isPickupOnly, step]);
+
   const continueFromServices = () => {
+    if (isPickupOnly) {
+      setShowAddOnReminder(false);
+      setStep(3);
+      return;
+    }
     if (showAddOnPanel && !hasAddOnTreatment && !showAddOnReminder) {
       setShowAddOnReminder(true);
       return;
@@ -485,7 +539,7 @@ export default function App() {
     }
 
     if (!selectedSlotIsAvailable) {
-      setValidationError('Please go back and select an available appointment time.');
+      setValidationError(`Please go back and select an available ${isPickupOnly ? 'pick-up time' : 'appointment time'}.`);
       return;
     }
 
@@ -499,7 +553,7 @@ export default function App() {
           phone: guest.phone,
           notes: guest.notes,
           serviceIds: selectedServices.map(({ id }) => id),
-          stylistId: selectedStylist.id,
+          stylistId: bookingStylistId,
           date: selectedDate,
           startTime: selectedSlotObj.start,
           acceptedPolicies: policyAccepted,
@@ -507,23 +561,32 @@ export default function App() {
         }),
       });
       const appointment = result.appointment;
-      requestAvailability(selectedDate, totalDuration, selectedStylist.id)
+      const refreshRequest = isPickupOnly
+        ? requestPickupAvailability(selectedDate)
+        : requestAvailability(selectedDate, totalDuration, bookingStylistId);
+      refreshRequest
         .then(setAvailability)
         .catch((error) => setAvailability({ ...EMPTY_AVAILABILITY, error: error.message }));
       setActiveConfirmation({
         code: appointment.referenceCode,
         guestEmail: appointment.email,
+        isPickup: appointment.isPickup,
         servicesList: appointment.serviceNames.join(', '),
         totalDuration: appointment.duration,
         totalPriceDisplay: formatPriceEstimate(appointment.price, appointment.consultationRequired),
         stylistName: appointment.stylistName,
         date: appointment.date,
-        timeLabel: `${appointment.startTime} – ${appointment.endTime}`,
+        timeLabel: appointment.isPickup
+          ? appointment.startTime
+          : `${appointment.startTime} – ${appointment.endTime}`,
         emailStatus: result.emailStatus,
       });
     } catch (error) {
       if (error.status === 409) {
-        requestAvailability(selectedDate, totalDuration, selectedStylist.id)
+        const refreshRequest = isPickupOnly
+          ? requestPickupAvailability(selectedDate)
+          : requestAvailability(selectedDate, totalDuration, bookingStylistId);
+        refreshRequest
           .then(setAvailability)
           .catch((availabilityError) => setAvailability({ ...EMPTY_AVAILABILITY, error: availabilityError.message }));
       }
@@ -673,7 +736,7 @@ export default function App() {
                   <span className="welcome-brand-tagline">EXCLUSIVELY ORGANIC</span>
                 </div>
                 <h1 id="product-intro-title">BEAUTIFUL HAIR. A MORE NATURAL CHOICE.</h1>
-                <p>Discover the products and treatments we use before you begin your appointment.</p>
+                <p>Discover the products and treatments we use before you book.</p>
               </div>
 
               <section className="treatment-highlights" aria-label="Formaldehyde-free treatments">
@@ -712,14 +775,16 @@ export default function App() {
                 className="btn-primary welcome-continue"
                 onClick={() => setHasStartedBooking(true)}
               >
-                Start Your Appointment
+                Start Booking
               </button>
             </section>
           ) : activeConfirmation ? (
             /* Confirmation Screen (TC-022) */
             <div className="card-box" style={{ textAlign: 'center', padding: '36px 20px' }}>
               <div style={{ fontSize: '3rem', color: '#059669', marginBottom: '12px' }}>✓</div>
-              <h2 className="font-serif" style={{ fontSize: '1.6rem', marginBottom: '8px' }}>Reservation Confirmed</h2>
+              <h2 className="font-serif" style={{ fontSize: '1.6rem', marginBottom: '8px' }}>
+                {activeConfirmation.isPickup ? 'Product Pick-up Confirmed' : 'Reservation Confirmed'}
+              </h2>
               <p style={{ color: '#6b6560', fontSize: '0.88rem', marginBottom: '24px' }}>
                 {activeConfirmation.emailStatus?.customer?.accepted
                   ? `A confirmation email is on its way to ${activeConfirmation.guestEmail}. If you don't see it, please check your spam folder.`
@@ -735,25 +800,31 @@ export default function App() {
                   <strong style={{ fontFamily: 'var(--font-sans)', fontSize: '1.2rem', color: 'var(--gold-primary)' }}>{activeConfirmation.code}</strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #efece6' }}>
-                  <span style={{ color: '#6b6560', fontSize: '0.88rem' }}>Selected Services &amp; Products:</span>
+                  <span style={{ color: '#6b6560', fontSize: '0.88rem' }}>
+                    {activeConfirmation.isPickup ? 'Products:' : 'Selected Services & products:'}
+                  </span>
                   <strong style={{ fontSize: '0.88rem', maxWidth: '60%', textAlign: 'right' }}>{activeConfirmation.servicesList}</strong>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #efece6' }}>
-                  <span style={{ color: '#6b6560', fontSize: '0.88rem' }}>Total Duration:</span>
-                  <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>{activeConfirmation.totalDuration} Mins</span>
-                </div>
+                {!activeConfirmation.isPickup && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #efece6' }}>
+                    <span style={{ color: '#6b6560', fontSize: '0.88rem' }}>Total Duration:</span>
+                    <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>{activeConfirmation.totalDuration} Mins</span>
+                  </div>
+                )}
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #efece6' }}>
                   <span style={{ color: '#6b6560', fontSize: '0.88rem' }}>Total Estimate:</span>
                   <span style={{ fontSize: '0.88rem', fontWeight: 700 }}>{activeConfirmation.totalPriceDisplay}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0' }}>
-                  <span style={{ color: '#6b6560', fontSize: '0.88rem' }}>Schedule Window:</span>
+                  <span style={{ color: '#6b6560', fontSize: '0.88rem' }}>
+                    {activeConfirmation.isPickup ? 'Pick-up Date & Time:' : 'Schedule Window:'}
+                  </span>
                   <span style={{ fontSize: '0.88rem', fontWeight: 700 }}>{activeConfirmation.date} ({activeConfirmation.timeLabel})</span>
                 </div>
               </div>
 
               <button className="btn-primary" onClick={resetBookingForm}>
-                Book Another Service
+                {activeConfirmation.isPickup ? 'Place Another Product Order' : 'Book Another Service'}
               </button>
             </div>
           ) : (
@@ -762,19 +833,21 @@ export default function App() {
               <div className="stepper-container" role="navigation" aria-label="Booking steps">
                 <div className={`step-item ${step === 1 ? 'active' : step > 1 ? 'completed' : ''}`} onClick={() => setStep(1)}>
                   <div className="step-badge">{step > 1 ? '✓' : '1'}</div>
-                  <span>1. Services ({selectedServiceCount})</span>
+                  <span>1. Items ({selectedServices.length})</span>
                 </div>
-                <div className={`step-item ${step === 2 ? 'active' : step > 2 ? 'completed' : ''}`} onClick={() => selectedServiceCount > 0 && setStep(2)}>
-                  <div className="step-badge">{step > 2 ? '✓' : '2'}</div>
-                  <span>2. Stylist</span>
+                {!isPickupOnly && (
+                  <div className={`step-item ${step === 2 ? 'active' : step > 2 ? 'completed' : ''}`} onClick={() => selectedServiceCount > 0 && setStep(2)}>
+                    <div className="step-badge">{step > 2 ? '✓' : '2'}</div>
+                    <span>2. Stylist</span>
+                  </div>
+                )}
+                <div className={`step-item ${step === 3 ? 'active' : step > 3 ? 'completed' : ''}`} onClick={() => selectedServices.length > 0 && setStep(3)}>
+                  <div className="step-badge">{step > 3 ? '✓' : isPickupOnly ? '2' : '3'}</div>
+                  <span>{isPickupOnly ? '2. Pick-up Time' : '3. Time Slots'}</span>
                 </div>
-                <div className={`step-item ${step === 3 ? 'active' : step > 3 ? 'completed' : ''}`} onClick={() => selectedServiceCount > 0 && setStep(3)}>
-                  <div className="step-badge">{step > 3 ? '✓' : '3'}</div>
-                  <span>3. Time Slots</span>
-                </div>
-                <div className={`step-item ${step === 4 ? 'active' : ''}`} onClick={() => selectedServiceCount > 0 && selectedSlotIsAvailable && setStep(4)}>
-                  <div className="step-badge">4</div>
-                  <span>4. Confirm</span>
+                <div className={`step-item ${step === 4 ? 'active' : ''}`} onClick={() => selectedServices.length > 0 && selectedSlotIsAvailable && setStep(4)}>
+                  <div className="step-badge">{isPickupOnly ? '3' : '4'}</div>
+                  <span>{isPickupOnly ? '3. Confirm' : '4. Confirm'}</span>
                 </div>
               </div>
 
@@ -785,10 +858,10 @@ export default function App() {
                     {selectedServices.length === 0 ? (
                       <div style={{ width: '100%', textAlign: 'center', padding: '4px 0' }}>
                         <div style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--gold-primary)' }}>
-                          ✨ Choose Your Salon Services
+                          ✨ Choose Salon Services & Products
                         </div>
                         <div style={{ fontSize: '0.8rem', color: '#6b6560', marginTop: '2px' }}>
-                          Select one or more services below to build your custom reservation
+                          Select one or more items below to build your booking
                         </div>
                       </div>
                     ) : (
@@ -810,7 +883,7 @@ export default function App() {
                             {hasConsultationService && totalPrice === 0 ? 'Consultation' : `$${totalPrice}${hasConsultationService ? ' +' : ''}`}
                           </div>
                           <div style={{ fontSize: '0.78rem', color: '#6b6560', fontWeight: 600 }}>
-                            ⏱ {totalDuration} Mins Total
+                            {isPickupOnly ? 'Product pick-up' : `⏱ ${totalDuration} Mins Total`}
                           </div>
                         </div>
                       </>
@@ -899,7 +972,7 @@ export default function App() {
                           )}
                           <span className="service-sub">
                             {service.isProduct
-                              ? 'Product • Available at the salon • No added appointment time'
+                              ? 'Product • Available for pick-up at the salon'
                               : `⏱ ${service.duration} Mins • ${service.category}`}
                           </span>
                         </div>
@@ -943,12 +1016,14 @@ export default function App() {
                     <button
                       type="button"
                       className="btn-primary"
-                      disabled={selectedServiceCount === 0 || servicesLoading || Boolean(servicesError)}
+                      disabled={selectedServices.length === 0 || servicesLoading || Boolean(servicesError)}
                       onClick={continueFromServices}
                     >
-                      {selectedServiceCount === 0
-                        ? 'Select at least 1 service to continue'
-                        : `Continue with ${selectedServiceCount} Service${selectedServiceCount > 1 ? 's' : ''} (${totalDuration} Mins) →`}
+                      {selectedServices.length === 0
+                        ? 'Select at least 1 item to continue'
+                        : isPickupOnly
+                          ? 'Continue to Product Pick-up Scheduling →'
+                          : `Continue with ${selectedServiceCount} Service${selectedServiceCount > 1 ? 's' : ''} (${totalDuration} Mins) →`}
                     </button>
                   </div>
                   </div>
@@ -1002,11 +1077,13 @@ export default function App() {
               {/* STEP 3: Date & Start/End Time Slots (TC-010 to TC-014) */}
               {step === 3 && (
                 <div>
-                  <h3 className="font-serif" style={{ marginBottom: '16px', fontSize: '1.25rem' }}>Select Schedule Window</h3>
+                  <h3 className="font-serif" style={{ marginBottom: '16px', fontSize: '1.25rem' }}>
+                    {isPickupOnly ? 'Select Product Pick-up Date & Time' : 'Select Schedule Window'}
+                  </h3>
 
                   <div className="card-box">
                     <div className="form-field">
-                      <label className="form-label" htmlFor="appointmentDate">Appointment Date</label>
+                      <label className="form-label" htmlFor="appointmentDate">{isPickupOnly ? 'Pick-up Date' : 'Appointment Date'}</label>
                       <input
                         type="date"
                         id="appointmentDate"
@@ -1031,10 +1108,14 @@ export default function App() {
                     ) : (
                       <div>
                         <label className="form-label" style={{ marginTop: '14px' }}>
-                          Available Windows for {totalDuration} Mins Duration ({getDayOfWeek(selectedDate) === 6 ? 'Saturday: 10 AM – 6 PM' : 'Mon – Fri: 10 AM – 8 PM'})
+                          {isPickupOnly
+                            ? `Available pick-up times (${getDayOfWeek(selectedDate) === 6 ? 'Saturday: 10 AM – 6 PM' : 'Mon – Fri: 10 AM – 8 PM'})`
+                            : `Available Windows for ${totalDuration} Mins Duration (${getDayOfWeek(selectedDate) === 6 ? 'Saturday: 10 AM – 6 PM' : 'Mon – Fri: 10 AM – 8 PM'})`}
                         </label>
                         <p className="availability-note">
-                          Available start times adjust to the service duration. Times that overlap another appointment are unavailable to prevent double-booking.
+                          {isPickupOnly
+                            ? 'Choose a 15-minute pick-up time. Pick-up choices are independent of service bookings.'
+                            : 'Available start times adjust to the service duration. Times that overlap another appointment are unavailable to prevent double-booking.'}
                         </p>
 
                         {availability.error && (
@@ -1050,7 +1131,9 @@ export default function App() {
 
                         {!availability.loading && !availability.error && availableSlots.length === 0 && (
                           <div className="status-alert alert-warning" role="status">
-                            No appointment times are available on this date for {totalDuration} minutes. Please choose another date.
+                            {isPickupOnly
+                              ? 'No pick-up times are available on this date. Please choose another date.'
+                              : `No appointment times are available on this date for ${totalDuration} minutes. Please choose another date.`}
                           </div>
                         )}
 
@@ -1076,8 +1159,10 @@ export default function App() {
                                     : hasPassed
                                       ? 'Time has passed'
                                       : overlapsBooking
-                                      ? 'Unavailable — overlaps another appointment'
-                                      : `Full ${totalDuration} min window`}
+                                        ? 'Unavailable — overlaps another appointment'
+                                        : isPickupOnly
+                                          ? 'Product pick-up'
+                                          : `Full ${totalDuration} min window`}
                                 </span>
                               </button>
                             );
@@ -1088,7 +1173,7 @@ export default function App() {
                   </div>
 
                   <div className="action-row">
-                    <button type="button" className="btn-secondary" onClick={() => setStep(2)}>
+                    <button type="button" className="btn-secondary" onClick={() => setStep(isPickupOnly ? 1 : 2)}>
                       ← Back
                     </button>
                     <button
@@ -1097,7 +1182,7 @@ export default function App() {
                       disabled={scheduleInfo.closed || !selectedSlotIsAvailable}
                       onClick={() => setStep(4)}
                     >
-                      Continue to Guest Details →
+                      {isPickupOnly ? 'Continue to Contact Details →' : 'Continue to Guest Details →'}
                     </button>
                   </div>
                 </div>
@@ -1106,21 +1191,27 @@ export default function App() {
               {/* STEP 4: Guest Form & Policy Validation (TC-015 to TC-021) */}
               {step === 4 && (
                 <form onSubmit={handleBookingConfirm} noValidate>
-                  <h3 className="font-serif" style={{ marginBottom: '16px', fontSize: '1.25rem' }}>Review & Complete Reservation</h3>
+                  <h3 className="font-serif" style={{ marginBottom: '16px', fontSize: '1.25rem' }}>
+                    {isPickupOnly ? 'Review & Confirm Product Pick-up' : 'Review & Complete Reservation'}
+                  </h3>
 
                   <div className="card-box">
-                    <div className="card-box-header">Reservation Summary</div>
+                    <div className="card-box-header">{isPickupOnly ? 'Product Pick-up Summary' : 'Reservation Summary'}</div>
                     <p style={{ fontSize: '0.9rem', marginBottom: '6px' }}>
-                      <strong>Services &amp; Products:</strong> {selectedServices.map(s => s.name).join(', ')}
+                      <strong>{isPickupOnly ? 'Products' : 'Services & products'}:</strong> {selectedServices.map(s => s.name).join(', ')}
                     </p>
                     <p style={{ fontSize: '0.9rem', marginBottom: '6px' }}>
-                      <strong>Combined Duration & Cost:</strong> {totalDuration} Mins ({formatPriceEstimate(totalPrice, hasConsultationService)})
+                      <strong>{isPickupOnly ? 'Estimated total' : 'Combined Duration & Cost'}:</strong> {isPickupOnly
+                        ? formatPriceEstimate(totalPrice, false)
+                        : `${totalDuration} Mins (${formatPriceEstimate(totalPrice, hasConsultationService)})`}
                     </p>
-                    <p style={{ fontSize: '0.9rem', marginBottom: '6px' }}>
-                      <strong>Stylist:</strong> {selectedStylist.name}
-                    </p>
+                    {!isPickupOnly && (
+                      <p style={{ fontSize: '0.9rem', marginBottom: '6px' }}>
+                        <strong>Stylist:</strong> {selectedStylist.name}
+                      </p>
+                    )}
                     <p style={{ fontSize: '0.9rem' }}>
-                      <strong>Time Window:</strong> {selectedDate} ({selectedSlotObj?.label})
+                      <strong>{isPickupOnly ? 'Pick-up Date & Time' : 'Time Window'}:</strong> {selectedDate} ({selectedSlotObj?.label})
                     </p>
                   </div>
 
@@ -1232,11 +1323,11 @@ export default function App() {
                       </div>
                       <div className="policy-item">
                         <span>•</span>
-                        <span><strong>Appointment Reminder:</strong> We will send one reminder email the day before your appointment.</span>
+                        <span><strong>{isPickupOnly ? 'Pick-up Reminder' : 'Appointment Reminder'}:</strong> We will send one reminder email the day before your {isPickupOnly ? 'pick-up' : 'appointment'}.</span>
                       </div>
                       <div className="policy-item">
                         <span>•</span>
-                        <span><strong>Arrival Time:</strong> Please arrive 10–15 minutes before your appointment.</span>
+                        <span><strong>{isPickupOnly ? 'Pick-up Time' : 'Arrival Time'}:</strong> {isPickupOnly ? 'Please arrive at your selected pick-up time.' : 'Please arrive 10–15 minutes before your appointment.'}</span>
                       </div>
                       <div className="policy-item">
                         <span>•</span>
@@ -1278,8 +1369,8 @@ export default function App() {
                     </button>
                     <button type="submit" disabled={isSubmitting} className="btn-primary">
                       {isSubmitting
-                        ? 'Confirming Reservation...'
-                        : `Confirm Reservation — ${formatPriceEstimate(totalPrice, hasConsultationService)}`}
+                        ? isPickupOnly ? 'Confirming Pick-up...' : 'Confirming Reservation...'
+                        : `${isPickupOnly ? 'Confirm Product Pick-up' : 'Confirm Reservation'} — ${formatPriceEstimate(totalPrice, hasConsultationService)}`}
                     </button>
                   </div>
                 </form>
@@ -1291,7 +1382,7 @@ export default function App() {
           <div className="card-box">
             <h3 className="font-serif" style={{ marginBottom: '8px', fontSize: '1.3rem' }}>Manage / Cancel Reservation</h3>
             <p style={{ fontSize: '0.85rem', color: '#6b6560', marginBottom: '20px' }}>
-              Enter your Reference Code and Email address to cancel your appointment. Online cancellation is available only within 24 hours of making your booking. After 24 hours have passed, please call the salon at <a href="tel:2129496693">(212) 949-6693</a> to cancel or change your appointment.
+              Enter your Reference Code and Email address to cancel your booking or product pick-up. Online cancellation is available only within 24 hours of making your booking. After 24 hours have passed, please call the salon at <a href="tel:2129496693">(212) 949-6693</a> to cancel or change a service appointment.
             </p>
 
             {cancelFeedback && (
@@ -1329,7 +1420,7 @@ export default function App() {
               </div>
 
               <button type="submit" disabled={isCanceling} className="btn-danger" style={{ marginTop: '12px' }}>
-                {isCanceling ? 'Canceling Reservation…' : 'Cancel Reservation & Release Slot Immediately'}
+                {isCanceling ? 'Canceling Reservation…' : 'Cancel Reservation'}
               </button>
             </form>
           </div>

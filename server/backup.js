@@ -35,7 +35,7 @@ async function collectBackupData(queryable) {
     queryable.query(
       `SELECT id, reference_code, full_name, email, phone, notes,
               service_ids, service_names, starting_price::TEXT AS starting_price,
-              consultation_required, duration_minutes, stylist_id,
+              consultation_required, duration_minutes, stylist_id, is_pickup,
               appointment_date::TEXT AS appointment_date, start_minute, end_minute, status,
               created_at, reminder_sent_at,
               TO_CHAR(created_at AT TIME ZONE $1, 'YYYY-MM-DD HH24:MI') AS created_local,
@@ -56,20 +56,21 @@ async function collectBackupData(queryable) {
 
 function buildAppointmentsCsv(appointments) {
   return toCsv(
-    ['Reference', 'Status', 'Date', 'Start', 'End', 'Duration (min)', 'Services',
+    ['Reference', 'Status', 'Booking type', 'Date', 'Start', 'End', 'Duration (min)', 'Services & products',
       'Starting price ($)', 'Consultation required', 'Stylist', 'Customer name',
       'Email', 'Phone', 'Notes', 'Booked at (New York time)', 'Reminder sent at (New York time)'],
     appointments.map((row) => [
       row.reference_code,
       row.status,
+      row.is_pickup ? 'Product pick-up' : 'Service appointment',
       row.appointment_date,
       formatMinute(row.start_minute),
-      formatMinute(row.end_minute),
-      row.duration_minutes,
+      row.is_pickup ? '' : formatMinute(row.end_minute),
+      row.is_pickup ? '' : row.duration_minutes,
       row.service_names,
       row.starting_price,
       row.consultation_required ? 'Yes' : 'No',
-      row.stylist_id ? row.stylist_id.charAt(0).toUpperCase() + row.stylist_id.slice(1) : '',
+      row.is_pickup ? 'Product pick-up' : row.stylist_id ? row.stylist_id.charAt(0).toUpperCase() + row.stylist_id.slice(1) : '',
       row.full_name,
       row.email,
       row.phone,

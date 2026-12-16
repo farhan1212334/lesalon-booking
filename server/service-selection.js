@@ -8,13 +8,13 @@ function getServiceSelection(serviceIds, catalog) {
   const services = serviceIds.map((id) => catalog.find((service) => service.id === id));
   if (services.some((service) => !service)) return null;
   const timedServices = services.filter((service) => !service.isProduct);
-  if (timedServices.length === 0) return null;
   return {
     services,
     duration: timedServices.reduce((total, service) => total + service.duration, 0),
     price: services.reduce((total, service) => total + (service.price || 0), 0),
     consultationRequired: timedServices.some((service) => service.price === null),
     names: services.map((service) => service.name),
+    isPickup: timedServices.length === 0,
   };
 }
 

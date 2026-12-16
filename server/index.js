@@ -11,6 +11,7 @@ const { getSalonHoliday } = require('./holidays');
 const backup = require('./backup');
 const { buildBackupPdf } = require('./backup-pdf');
 const { getServiceSelection } = require('./service-selection');
+const { getPickupSchedule } = require('./pickup-schedule');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -225,6 +226,18 @@ function validateSlot(dateString, startTime, duration) {
   return null;
 }
 
+function validatePickupSlot(dateString, startTime) {
+  const dateError = validateBookableDate(dateString);
+  if (dateError) return dateError;
+  const startMinute = parseTime(startTime);
+  const slot = getPickupSchedule(dateString).find((candidate) => candidate.startMinute === startMinute);
+  if (!slot) return 'Choose a pick-up time during salon hours.';
+  if (dateString === getSalonDate() && slot.startMinute <= getCurrentSalonMinutes()) {
+    return 'Choose a pick-up time that has not passed in New York.';
+  }
+  return null;
+}
+
 function normalizeGuest(body) {
   const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
@@ -335,37 +348,41 @@ async function sendBrevoEmail({ to, subject, htmlContent }) {
 async function sendBookingEmails(appointment) {
   const customerName = escapeHtml(appointment.fullName);
   const serviceNames = escapeHtml(appointment.serviceNames.join(', '));
+  const isPickup = appointment.isPickup;
   const stylistName = escapeHtml(appointment.stylistName);
   const date = escapeHtml(formatLongDate(appointment.date));
   const startTime = escapeHtml(appointment.startTime);
   const endTime = escapeHtml(appointment.endTime);
   const referenceCode = escapeHtml(appointment.referenceCode);
+  const orderLabel = isPickup ? 'Products' : 'Services & products';
+  const timeDetails = isPickup
+    ? `<strong>Pick-up date and time:</strong> ${date}, ${startTime} (New York time)<br>`
+    : `<strong>Stylist:</strong> ${stylistName}<br>
+      <strong>Date:</strong> ${date}<br>
+      <strong>Time:</strong> ${startTime} – ${endTime} (New York time)<br>`;
   const price = appointment.consultationRequired
     ? `$${appointment.price} + consultation`
     : `$${appointment.price}`;
   const customerHtml = `
     <div style="font-family:Arial,sans-serif;color:#333;max-width:600px;margin:auto;padding:24px">
-      <h2>Le Salon NYC — Appointment Confirmation</h2>
+      <h2>Le Salon NYC — ${isPickup ? 'Product Pick-up Confirmation' : 'Appointment Confirmation'}</h2>
       <p>Hello ${customerName},</p>
-      <p>Your appointment has been confirmed.</p>
-      <p><strong>Services:</strong> ${serviceNames}<br>
-      <strong>Stylist:</strong> ${stylistName}<br>
-      <strong>Date:</strong> ${date}<br>
-      <strong>Time:</strong> ${startTime} – ${endTime} (New York time)<br>
+      <p>Your ${isPickup ? 'product pick-up' : 'appointment'} has been confirmed.</p>
+      <p><strong>${orderLabel}:</strong> ${serviceNames}<br>
+      ${timeDetails}
       <strong>Estimate:</strong> ${price}<br>
       <strong>Reference code:</strong> ${referenceCode}</p>
-      <p>Please arrive 10–15 minutes before your appointment. To cancel, use your reference code and email address in the Manage / Cancel tab of our booking page at least 24 hours before your appointment. For changes within 24 hours, please call ${escapeHtml(SALON_PHONE)}.</p>
+      <p>${isPickup ? 'Please arrive at your selected pick-up time.' : 'Please arrive 10–15 minutes before your appointment.'} To cancel, use your reference code and email address in the Manage / Cancel tab of our booking page at least 24 hours before your ${isPickup ? 'pick-up' : 'appointment'}. For changes within 24 hours, please call ${escapeHtml(SALON_PHONE)}.</p>
       ${SALON_EMAIL_FOOTER}
     </div>`;
   const salonHtml = `
     <div style="font-family:Arial,sans-serif;color:#333;max-width:600px;margin:auto;padding:24px">
-      <h2>New appointment</h2>
+      <h2>New ${isPickup ? 'product pick-up' : 'appointment'}</h2>
       <p><strong>Customer:</strong> ${customerName}<br>
       <strong>Email:</strong> ${escapeHtml(appointment.email)}<br>
       <strong>Phone:</strong> ${escapeHtml(appointment.phone)}<br>
-      <strong>Services:</strong> ${serviceNames}<br>
-      <strong>Stylist:</strong> ${stylistName}<br>
-      <strong>Date and time:</strong> ${date}, ${startTime} – ${endTime} (New York time)<br>
+      <strong>${orderLabel}:</strong> ${serviceNames}<br>
+      ${timeDetails}
       <strong>Notes:</strong> ${escapeHtml(appointment.notes || 'None')}<br>
       <strong>Reference code:</strong> ${referenceCode}</p>
     </div>`;
@@ -375,7 +392,7 @@ async function sendBookingEmails(appointment) {
       recipient: 'customer',
       send: () => sendBrevoEmail({
         to: appointment.email,
-        subject: `Appointment confirmed — ${appointment.referenceCode}`,
+        subject: `${isPickup ? 'Product pick-up confirmed' : 'Appointment confirmed'} — ${appointment.referenceCode}`,
         htmlContent: customerHtml,
       }),
     },
@@ -383,7 +400,7 @@ async function sendBookingEmails(appointment) {
       recipient: 'admin',
       send: () => sendBrevoEmail({
         to: SALON_EMAIL_ADDRESS,
-        subject: `New appointment — ${appointment.referenceCode}`,
+        subject: `New ${isPickup ? 'product pick-up' : 'appointment'} — ${appointment.referenceCode}`,
         htmlContent: salonHtml,
       }),
     },
@@ -419,20 +436,22 @@ async function sendAppointmentReminder(appointment) {
   const referenceCode = escapeHtml(appointment.referenceCode);
   const htmlContent = `
     <div style="font-family:Arial,sans-serif;color:#333;max-width:600px;margin:auto;padding:24px">
-      <h2>Le Salon NYC — Appointment Reminder</h2>
+      <h2>Le Salon NYC — ${appointment.isPickup ? 'Product Pick-up Reminder' : 'Appointment Reminder'}</h2>
       <p>Hello ${customerName},</p>
-      <p>This is a reminder of your upcoming appointment:</p>
-      <p><strong>Services:</strong> ${serviceNames}<br>
-      <strong>Stylist:</strong> ${stylistName}<br>
+      <p>This is a reminder of your upcoming ${appointment.isPickup ? 'product pick-up' : 'appointment'}:</p>
+      <p><strong>${appointment.isPickup ? 'Products' : 'Services & products'}:</strong> ${serviceNames}<br>
+      ${appointment.isPickup
+    ? `<strong>Pick-up date and time:</strong> ${date}, ${startTime} (New York time)<br>`
+    : `<strong>Stylist:</strong> ${stylistName}<br>
       <strong>Date:</strong> ${date}<br>
-      <strong>Time:</strong> ${startTime} – ${endTime} (New York time)<br>
+      <strong>Time:</strong> ${startTime} – ${endTime} (New York time)<br>`}
       <strong>Reference code:</strong> ${referenceCode}</p>
-      <p>Please arrive 10–15 minutes before your appointment. If you need to cancel or make changes, please call us at ${escapeHtml(SALON_PHONE)}.</p>
+      <p>${appointment.isPickup ? 'Please arrive at your selected pick-up time.' : 'Please arrive 10–15 minutes before your appointment.'} If you need to cancel or make changes, please call us at ${escapeHtml(SALON_PHONE)}.</p>
       ${SALON_EMAIL_FOOTER}
     </div>`;
   return sendBrevoEmail({
     to: appointment.email,
-    subject: `Appointment reminder — ${appointment.referenceCode}`,
+    subject: `${appointment.isPickup ? 'Product pick-up reminder' : 'Appointment reminder'} — ${appointment.referenceCode}`,
     htmlContent,
   });
 }
@@ -450,8 +469,9 @@ function formatAppointment(row) {
     price: Number(row.starting_price),
     consultationRequired: row.consultation_required,
     duration: row.duration_minutes,
+    isPickup: Boolean(row.is_pickup),
     stylistId: row.stylist_id,
-    stylistName: STYLIST_NAMES[row.stylist_id] || row.stylist_id,
+    stylistName: row.is_pickup ? 'Product pick-up' : STYLIST_NAMES[row.stylist_id] || row.stylist_id,
     date: formatDateOnly(row.appointment_date),
     startTime: formatTime(row.start_minute),
     endTime: formatTime(row.end_minute),
@@ -695,6 +715,7 @@ async function runDatabaseSetup(db) {
       consultation_required BOOLEAN NOT NULL DEFAULT FALSE,
       duration_minutes INTEGER NOT NULL,
       stylist_id VARCHAR(32) NOT NULL,
+      is_pickup BOOLEAN NOT NULL DEFAULT FALSE,
       appointment_date DATE NOT NULL,
       start_minute INTEGER NOT NULL,
       end_minute INTEGER NOT NULL,
@@ -724,6 +745,8 @@ async function runDatabaseSetup(db) {
       ADD COLUMN IF NOT EXISTS is_product BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE booking_appointments
       ADD COLUMN IF NOT EXISTS reminder_sent_at TIMESTAMPTZ;
+    ALTER TABLE booking_appointments
+      ADD COLUMN IF NOT EXISTS is_pickup BOOLEAN NOT NULL DEFAULT FALSE;
     DO $$
     BEGIN
       IF NOT EXISTS (
@@ -818,6 +841,30 @@ async function runDatabaseSetup(db) {
       RAISE WARNING 'Appointment overlap constraint was not added: %', SQLERRM;
     END $$;
   `);
+  const pickupOverlapMigration = await db.query(
+    `INSERT INTO schema_migrations (id)
+     VALUES ('2026-12-product-pickup-overlap')
+     ON CONFLICT (id) DO NOTHING
+     RETURNING id;`
+  );
+  if (pickupOverlapMigration.rowCount > 0) {
+    await db.query(`
+      DO $$
+      BEGIN
+        ALTER TABLE booking_appointments
+          DROP CONSTRAINT IF EXISTS booking_appointments_no_overlap;
+        ALTER TABLE booking_appointments
+          ADD CONSTRAINT booking_appointments_no_overlap
+          EXCLUDE USING gist (
+            appointment_date WITH =,
+            int4range(start_minute, end_minute) WITH &&
+          ) WHERE (status = 'confirmed' AND NOT is_pickup);
+      EXCEPTION
+        WHEN undefined_object OR insufficient_privilege OR feature_not_supported THEN
+          RAISE WARNING 'Pickup-aware overlap constraint was not added: %', SQLERRM;
+      END $$;
+    `);
+  }
   const seedValues = [];
   const seedRows = SERVICE_SEEDS.map((service, index) => {
     const firstParameter = index * 6 + 1;
@@ -1799,7 +1846,7 @@ async function availabilityHandler(req, res) {
     const result = await pool.query(
       `SELECT start_minute, end_minute
        FROM booking_appointments
-       WHERE appointment_date = $1 AND status = 'confirmed';`,
+       WHERE appointment_date = $1 AND status = 'confirmed' AND NOT is_pickup;`,
       [date]
     );
     const fullSchedule = getSchedule(date, duration);
@@ -1818,6 +1865,25 @@ async function availabilityHandler(req, res) {
 
 app.get('/api/availability', availabilityRateLimit, availabilityHandler);
 app.get('/api/booked-slots', availabilityRateLimit, availabilityHandler);
+
+async function pickupAvailabilityHandler(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  const { date } = req.query;
+  const dateError = validateBookableDate(date);
+  if (dateError) return res.status(400).json({ error: dateError });
+
+  const fullSchedule = getPickupSchedule(date);
+  const isToday = date === getSalonDate();
+  const currentMinutes = getCurrentSalonMinutes();
+  const pastSlots = isToday
+    ? fullSchedule
+      .filter((slot) => slot.startMinute <= currentMinutes)
+      .map((slot) => formatTime(slot.startMinute))
+    : [];
+  return res.status(200).json({ bookedSlots: [], overlappingSlots: [], pastSlots });
+}
+
+app.get('/api/pickup-availability', availabilityRateLimit, pickupAvailabilityHandler);
 
 app.post('/api/appointments', bookingRateLimit, async (req, res) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -1840,11 +1906,12 @@ app.post('/api/appointments', bookingRateLimit, async (req, res) => {
       body.serviceIds.length > 100 ||
       body.serviceIds.some((id) => !Number.isInteger(id)) ||
       new Set(body.serviceIds).size !== body.serviceIds.length) {
-    return res.status(400).json({ error: 'Choose one or more valid services.' });
+    return res.status(400).json({ error: 'Choose one or more valid items.' });
   }
 
   const stylistId = body.stylistId;
-  if (stylistId !== 'any' && !STYLISTS.some((stylist) => stylist.id === stylistId)) {
+  if (stylistId !== 'pickup' && stylistId !== 'any' &&
+      !STYLISTS.some((stylist) => stylist.id === stylistId)) {
     return res.status(400).json({ error: 'Choose a valid stylist.' });
   }
   const { date, startTime } = body;
@@ -1853,9 +1920,6 @@ app.post('/api/appointments', bookingRateLimit, async (req, res) => {
   let selection;
   let startMinute;
   let endMinute;
-  const candidates = stylistId === 'any'
-    ? STYLISTS.map(({ id }) => id).sort()
-    : [stylistId];
   let client;
   try {
     client = await pool.connect();
@@ -1872,29 +1936,42 @@ app.post('/api/appointments', bookingRateLimit, async (req, res) => {
     selection = getServiceSelection(body.serviceIds, catalog);
     if (!selection) {
       await client.query('ROLLBACK');
-      if (catalog.length === body.serviceIds.length && catalog.every((service) => service.isProduct)) {
-        return res.status(400).json({ error: 'Choose at least one service. Products can be added to a service booking.' });
-      }
-      return res.status(400).json({ error: 'One or more selected services are no longer available. Refresh the service menu and try again.' });
+      return res.status(400).json({ error: 'One or more selected items are no longer available. Refresh the service menu and try again.' });
     }
-    const slotError = validateSlot(date, startTime, selection.duration);
+    if (selection.isPickup !== (stylistId === 'pickup')) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: selection.isPickup
+          ? 'Choose product pick-up for a product-only order.'
+          : 'Choose a stylist for a service booking.',
+      });
+    }
+    const bookingDuration = selection.isPickup ? 15 : selection.duration;
+    const slotError = selection.isPickup
+      ? validatePickupSlot(date, startTime)
+      : validateSlot(date, startTime, selection.duration);
     if (slotError) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: slotError });
     }
     startMinute = parseTime(startTime);
-    endMinute = startMinute + selection.duration;
-    const existingBookings = await client.query(
-      `SELECT start_minute, end_minute
-       FROM booking_appointments
-       WHERE appointment_date = $1 AND status = 'confirmed';`,
-      [date]
-    );
-    if (hasTimeConflict(startMinute, endMinute, existingBookings.rows)) {
-      await client.query('ROLLBACK');
-      return res.status(409).json({ error: 'That time was just booked. Please choose another available time.' });
+    endMinute = startMinute + bookingDuration;
+    if (!selection.isPickup) {
+      const existingBookings = await client.query(
+        `SELECT start_minute, end_minute
+         FROM booking_appointments
+         WHERE appointment_date = $1 AND status = 'confirmed' AND NOT is_pickup;`,
+        [date]
+      );
+      if (hasTimeConflict(startMinute, endMinute, existingBookings.rows)) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'That time was just booked. Please choose another available time.' });
+      }
     }
-    const assignedStylistId = candidates[0];
+    const candidates = stylistId === 'any'
+      ? STYLISTS.map(({ id }) => id).sort()
+      : [stylistId];
+    const assignedStylistId = selection.isPickup ? 'pickup' : candidates[0];
 
     let inserted;
     for (let attempt = 0; attempt < 5 && !inserted?.rowCount; attempt += 1) {
@@ -1902,9 +1979,9 @@ app.post('/api/appointments', bookingRateLimit, async (req, res) => {
       inserted = await client.query(
       `INSERT INTO booking_appointments
         (reference_code, full_name, email, phone, notes, service_ids, service_names,
-         starting_price, consultation_required, duration_minutes, stylist_id,
+         starting_price, consultation_required, duration_minutes, stylist_id, is_pickup,
          appointment_date, start_minute, end_minute)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
        ON CONFLICT (reference_code) DO NOTHING
        RETURNING *;`,
       [
@@ -1917,8 +1994,9 @@ app.post('/api/appointments', bookingRateLimit, async (req, res) => {
         selection.names,
         selection.price,
         selection.consultationRequired,
-        selection.duration,
+        bookingDuration,
         assignedStylistId,
+        selection.isPickup,
         date,
         startMinute,
         endMinute,
@@ -1958,16 +2036,17 @@ app.post('/api/appointments', bookingRateLimit, async (req, res) => {
 });
 
 async function sendCancellationEmail(appointment) {
+  const isPickup = appointment.isPickup;
   try {
     await sendBrevoEmail({
       to: appointment.email,
-      subject: `Appointment canceled — ${appointment.referenceCode}`,
+      subject: `${isPickup ? 'Product pick-up canceled' : 'Appointment canceled'} — ${appointment.referenceCode}`,
       htmlContent: `
         <div style="font-family:Arial,sans-serif;color:#333;max-width:600px;margin:auto;padding:24px">
-          <h2>Le Salon NYC — Appointment Canceled</h2>
-          <p>Hello ${escapeHtml(appointment.fullName)}, your appointment has been canceled.</p>
-          <p><strong>Services:</strong> ${escapeHtml(appointment.serviceNames.join(', '))}<br>
-          <strong>Date and time:</strong> ${escapeHtml(formatLongDate(appointment.date))}, ${escapeHtml(appointment.startTime)} – ${escapeHtml(appointment.endTime)} (New York time)<br>
+          <h2>Le Salon NYC — ${isPickup ? 'Product Pick-up Canceled' : 'Appointment Canceled'}</h2>
+          <p>Hello ${escapeHtml(appointment.fullName)}, your ${isPickup ? 'product pick-up' : 'appointment'} has been canceled.</p>
+          <p><strong>${isPickup ? 'Products' : 'Services & products'}:</strong> ${escapeHtml(appointment.serviceNames.join(', '))}<br>
+          <strong>${isPickup ? 'Pick-up date and time' : 'Date and time'}:</strong> ${escapeHtml(formatLongDate(appointment.date))}, ${escapeHtml(appointment.startTime)}${isPickup ? '' : ` – ${escapeHtml(appointment.endTime)} (New York time)`}<br>
           <strong>Reference code:</strong> ${escapeHtml(appointment.referenceCode)}</p>
           ${SALON_EMAIL_FOOTER}
         </div>`,
@@ -1984,20 +2063,21 @@ async function sendCancellationEmail(appointment) {
 }
 
 async function sendSalonCancellationNotification(appointment) {
+  const isPickup = appointment.isPickup;
   try {
     await sendBrevoEmail({
       to: SALON_EMAIL_ADDRESS,
-      subject: `Customer canceled appointment — ${appointment.referenceCode}`,
+      subject: `Customer canceled ${isPickup ? 'product pick-up' : 'appointment'} — ${appointment.referenceCode}`,
       htmlContent: `
         <div style="font-family:Arial,sans-serif;color:#333;max-width:600px;margin:auto;padding:24px">
-          <h2>Customer canceled an appointment</h2>
-          <p>The following appointment was canceled by the customer. Its time slot is now available.</p>
+          <h2>Customer canceled ${isPickup ? 'a product pick-up' : 'an appointment'}</h2>
+          <p>The following ${isPickup ? 'product pick-up' : 'appointment'} was canceled by the customer.${isPickup ? '' : ' Its time slot is now available.'}</p>
           <p><strong>Customer:</strong> ${escapeHtml(appointment.fullName)}<br>
           <strong>Email:</strong> ${escapeHtml(appointment.email)}<br>
           <strong>Phone:</strong> ${escapeHtml(appointment.phone)}<br>
-          <strong>Services:</strong> ${escapeHtml(appointment.serviceNames.join(', '))}<br>
-          <strong>Stylist:</strong> ${escapeHtml(appointment.stylistName)}<br>
-          <strong>Date and time:</strong> ${escapeHtml(formatLongDate(appointment.date))}, ${escapeHtml(appointment.startTime)} – ${escapeHtml(appointment.endTime)} (New York time)<br>
+          <strong>${isPickup ? 'Products' : 'Services & products'}:</strong> ${escapeHtml(appointment.serviceNames.join(', '))}<br>
+          ${isPickup ? '' : `<strong>Stylist:</strong> ${escapeHtml(appointment.stylistName)}<br>`}
+          <strong>${isPickup ? 'Pick-up date and time' : 'Date and time'}:</strong> ${escapeHtml(formatLongDate(appointment.date))}, ${escapeHtml(appointment.startTime)}${isPickup ? '' : ` – ${escapeHtml(appointment.endTime)} (New York time)`}<br>
           <strong>Notes:</strong> ${escapeHtml(appointment.notes || 'None')}<br>
           <strong>Reference code:</strong> ${escapeHtml(appointment.referenceCode)}</p>
         </div>`,
