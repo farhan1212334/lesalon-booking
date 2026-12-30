@@ -100,6 +100,8 @@ function requestAvailability(date, duration, stylistId, signal) {
       bookedSlots: result.bookedSlots || [],
       overlappingSlots: result.overlappingSlots || [],
       pastSlots: result.pastSlots || [],
+      manualClosure: Boolean(result.manualClosure),
+      closedReason: result.closedReason || '',
       loading: false,
       error: '',
     }));
@@ -112,6 +114,8 @@ function requestPickupAvailability(date, signal) {
       bookedSlots: result.bookedSlots || [],
       overlappingSlots: result.overlappingSlots || [],
       pastSlots: result.pastSlots || [],
+      manualClosure: Boolean(result.manualClosure),
+      closedReason: result.closedReason || '',
       loading: false,
       error: '',
     }));
@@ -200,13 +204,17 @@ function formatMinutesTo12H(minutes) {
 }
 
 // Generate Start & End Time Slots for Specific Date & Duration
-function generateStartAndEndSlots(dateString, totalDurationMinutes) {
+function generateStartAndEndSlots(dateString, totalDurationMinutes, manualClosedDates = []) {
   if (!dateString || totalDurationMinutes <= 0) return { closed: false, slots: [] };
   
   const dayOfWeek = getDayOfWeek(dateString); // 0 = Sunday, 6 = Saturday
 
   if (dayOfWeek === 0) {
     return { closed: true, reason: 'Sunday Closed', slots: [] };
+  }
+
+  if (manualClosedDates.includes(dateString)) {
+    return { closed: true, reason: 'Salon Closed', holidayName: 'Manual Closure', slots: [] };
   }
 
   const holiday = getSalonHoliday(dateString);
@@ -238,10 +246,14 @@ function generateStartAndEndSlots(dateString, totalDurationMinutes) {
   return { closed: false, slots };
 }
 
-function generatePickupSlots(dateString) {
+function generatePickupSlots(dateString, manualClosedDates = []) {
   if (!dateString) return { closed: false, slots: [] };
   const dayOfWeek = getDayOfWeek(dateString);
   if (dayOfWeek === 0) return { closed: true, reason: 'Sunday Closed', slots: [] };
+
+  if (manualClosedDates.includes(dateString)) {
+    return { closed: true, reason: 'Salon Closed', holidayName: 'Manual Closure', slots: [] };
+  }
 
   const holiday = getSalonHoliday(dateString);
   if (holiday) return { closed: true, reason: 'Holiday Closed', holidayName: holiday.name, slots: [] };
@@ -297,6 +309,18 @@ export default function App() {
   const [selectedServices, setSelectedServices] = useState([]);
   const [selectedStylist, setSelectedStylist] = useState(STYLISTS_DATA[0]);
   const [selectedDate, setSelectedDate] = useState(getTodayStr());
+  const [manualClosedDates, setManualClosedDates] = useState([]);
+
+  useEffect(() => {
+    if (activeTab !== 'book') return undefined;
+    const controller = new AbortController();
+    apiRequest('/api/closed-dates', { signal: controller.signal })
+      .then((result) => setManualClosedDates(result.closedDates || []))
+      .catch((error) => {
+        if (error.name !== 'AbortError') setManualClosedDates([]);
+      });
+    return () => controller.abort();
+  }, [activeTab, servicesReloadKey]);
 
   useEffect(() => {
     if (!showIntroAnimation) return undefined;
@@ -358,14 +382,15 @@ export default function App() {
 
   // Time Slot Schedule Generator
   const scheduleInfo = isPickupOnly
-    ? generatePickupSlots(selectedDate)
-    : generateStartAndEndSlots(selectedDate, totalDuration);
+    ? generatePickupSlots(selectedDate, manualClosedDates)
+    : generateStartAndEndSlots(selectedDate, totalDuration, manualClosedDates);
   const [selectedSlotObj, setSelectedSlotObj] = useState(null);
   const [availability, setAvailability] = useState(EMPTY_AVAILABILITY);
   const [availabilityRefreshKey, setAvailabilityRefreshKey] = useState(0);
 
   // A slot is unavailable when it is booked, overlaps a booking, or has already started today.
   const isSlotUnavailable = (slot) => (
+    availability.manualClosure ||
     availability.bookedSlots.includes(slot.start) ||
     availability.overlappingSlots.includes(slot.start) ||
     availability.pastSlots.includes(slot.start) ||
@@ -1099,7 +1124,9 @@ export default function App() {
 
                     {scheduleInfo.closed ? (
                       <div className="status-alert alert-warning">
-                        {scheduleInfo.holidayName ? (
+                        {scheduleInfo.reason === 'Salon Closed' ? (
+                          <><strong>Salon Closed:</strong> The salon is closed on this date. Please select another date.</>
+                        ) : scheduleInfo.holidayName ? (
                           <><strong>Salon Closed for {scheduleInfo.holidayName}:</strong> Le Salon NYC is closed on this holiday. Please select another date.</>
                         ) : (
                           <><strong>Salon Closed:</strong> Le Salon NYC is closed on Sundays. Please select a date between Monday and Saturday.</>

@@ -157,6 +157,14 @@ function validateBookableDate(dateString) {
   return null;
 }
 
+async function getManualClosure(dateString) {
+  const result = await pool.query(
+    'SELECT 1 FROM salon_closed_dates WHERE closed_date = $1 LIMIT 1;',
+    [dateString]
+  );
+  return result.rowCount > 0;
+}
+
 function formatTime(minutes) {
   const hour = Math.floor(minutes / 60);
   const minute = minutes % 60;
@@ -802,6 +810,10 @@ async function runDatabaseSetup(db) {
     );
     CREATE INDEX IF NOT EXISTS backup_log_created_at_idx
       ON backup_log (created_at DESC);
+    CREATE TABLE IF NOT EXISTS salon_closed_dates (
+      closed_date DATE PRIMARY KEY,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `);
   const productDurationMigration = await db.query(
     `INSERT INTO schema_migrations (id)
@@ -1294,6 +1306,84 @@ app.get('/api/services', async (_req, res) => {
   } catch (error) {
     console.error('Public service catalog query failed:', error.message);
     return res.status(503).json({ error: 'The service menu is temporarily unavailable. Please try again.' });
+  }
+});
+
+app.get('/api/closed-dates', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const result = await pool.query(
+      `SELECT closed_date::TEXT AS closed_date
+       FROM salon_closed_dates
+       WHERE closed_date >= $1
+       ORDER BY closed_date;`,
+      [getSalonDate()]
+    );
+    return res.status(200).json({ closedDates: result.rows.map((row) => row.closed_date) });
+  } catch (error) {
+    console.error('Public closed-date query failed:', error.message);
+    return res.status(503).json({ error: 'Salon closure dates are temporarily unavailable. Please try again.' });
+  }
+});
+
+app.get(['/api/admin/closed-dates', '/api/admin-closed-dates'], requireAdmin, async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const result = await pool.query(
+      `SELECT closed_date::TEXT AS closed_date
+       FROM salon_closed_dates
+       ORDER BY closed_date;`
+    );
+    return res.status(200).json({ closedDates: result.rows.map((row) => row.closed_date) });
+  } catch (error) {
+    console.error('Admin closed-date query failed:', error.message);
+    return res.status(503).json({ error: 'Salon closure dates are temporarily unavailable. Please try again.' });
+  }
+});
+
+app.post(['/api/admin/closed-dates', '/api/admin-closed-dates'], requireAdmin, async (req, res) => {
+  const closedDate = req.body?.closedDate;
+  if (!isValidDateString(closedDate)) {
+    return res.status(400).json({ error: 'Choose a valid closure date.' });
+  }
+  const today = getSalonDate();
+  if (closedDate < today) {
+    return res.status(400).json({ error: 'Closure dates cannot be in the past.' });
+  }
+  if (closedDate > addDays(today, BOOKING_HORIZON_DAYS)) {
+    return res.status(400).json({ error: `Closure dates can only be set up to ${BOOKING_HORIZON_DAYS} days ahead.` });
+  }
+  try {
+    await pool.query(
+      `INSERT INTO salon_closed_dates (closed_date)
+       VALUES ($1)
+       ON CONFLICT (closed_date) DO NOTHING;`,
+      [closedDate]
+    );
+    return res.status(201).json({ closedDate });
+  } catch (error) {
+    console.error('Adding salon closure failed:', error.message);
+    return res.status(503).json({ error: 'The closure date could not be saved. Please try again.' });
+  }
+});
+
+app.delete(['/api/admin/closed-dates/:closedDate', '/api/admin-closed-dates/:closedDate'], requireAdmin, async (req, res) => {
+  const closedDate = req.params.closedDate;
+  if (!isValidDateString(closedDate)) {
+    return res.status(400).json({ error: 'Choose a valid closure date.' });
+  }
+  try {
+    const result = await pool.query(
+      'DELETE FROM salon_closed_dates WHERE closed_date = $1;',
+      [closedDate]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'That closure date is no longer set.' });
+    }
+    return res.status(200).json({ closedDate });
+  } catch (error) {
+    console.error('Removing salon closure failed:', error.message);
+    return res.status(503).json({ error: 'The closure date could not be reopened. Please try again.' });
   }
 });
 
@@ -1843,6 +1933,15 @@ async function availabilityHandler(req, res) {
   }
 
   try {
+    if (await getManualClosure(date)) {
+      return res.status(200).json({
+        bookedSlots: [],
+        overlappingSlots: [],
+        pastSlots: [],
+        manualClosure: true,
+        closedReason: 'Salon Closed',
+      });
+    }
     const result = await pool.query(
       `SELECT start_minute, end_minute
        FROM booking_appointments
@@ -1871,16 +1970,30 @@ async function pickupAvailabilityHandler(req, res) {
   const { date } = req.query;
   const dateError = validateBookableDate(date);
   if (dateError) return res.status(400).json({ error: dateError });
+  try {
+    if (await getManualClosure(date)) {
+      return res.status(200).json({
+        bookedSlots: [],
+        overlappingSlots: [],
+        pastSlots: [],
+        manualClosure: true,
+        closedReason: 'Salon Closed',
+      });
+    }
 
-  const fullSchedule = getPickupSchedule(date);
-  const isToday = date === getSalonDate();
-  const currentMinutes = getCurrentSalonMinutes();
-  const pastSlots = isToday
-    ? fullSchedule
-      .filter((slot) => slot.startMinute <= currentMinutes)
-      .map((slot) => formatTime(slot.startMinute))
-    : [];
-  return res.status(200).json({ bookedSlots: [], overlappingSlots: [], pastSlots });
+    const fullSchedule = getPickupSchedule(date);
+    const isToday = date === getSalonDate();
+    const currentMinutes = getCurrentSalonMinutes();
+    const pastSlots = isToday
+      ? fullSchedule
+        .filter((slot) => slot.startMinute <= currentMinutes)
+        .map((slot) => formatTime(slot.startMinute))
+      : [];
+    return res.status(200).json({ bookedSlots: [], overlappingSlots: [], pastSlots });
+  } catch (error) {
+    console.error('Pickup availability query failed:', error.message);
+    return res.status(503).json({ error: 'Pickup availability is temporarily unavailable. Please try again.' });
+  }
 }
 
 app.get('/api/pickup-availability', availabilityRateLimit, pickupAvailabilityHandler);
@@ -1925,6 +2038,14 @@ app.post('/api/appointments', bookingRateLimit, async (req, res) => {
     client = await pool.connect();
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1), 0);', [date]);
+    const manualClosure = await client.query(
+      'SELECT 1 FROM salon_closed_dates WHERE closed_date = $1 LIMIT 1;',
+      [date]
+    );
+    if (manualClosure.rowCount > 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'The salon is closed on this date. Please choose another date.' });
+    }
     const catalogResult = await client.query(
       `      SELECT id, name, category, price, price_suffix, duration_minutes, is_product, active, description
       FROM booking_services

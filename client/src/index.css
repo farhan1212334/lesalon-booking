@@ -1355,6 +1355,58 @@ body {
   outline-offset: 2px;
 }
 
+.admin-closure-management {
+  display: grid;
+  gap: 16px;
+}
+
+.admin-closure-card {
+  display: grid;
+  gap: 14px;
+}
+
+.admin-closure-card h3,
+.admin-closure-card p {
+  margin: 0;
+}
+
+.admin-closure-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  max-width: 520px;
+}
+
+.admin-closure-form .form-field {
+  flex: 1;
+  margin: 0;
+}
+
+.admin-closure-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.admin-closure-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+}
+
+@media (max-width: 640px) {
+  .admin-closure-form {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
 .admin-customer-history {
   display: grid;
   gap: 16px;

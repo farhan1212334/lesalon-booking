@@ -663,6 +663,118 @@ function ServiceManagementView() {
   );
 }
 
+function ClosureManagementView() {
+  const [closedDates, setClosedDates] = useState([]);
+  const [closedDate, setClosedDate] = useState(getSalonToday());
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState('');
+
+  const loadClosedDates = () => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    adminRequest('/api/admin-closed-dates', { signal: controller.signal })
+      .then((result) => setClosedDates(result.closedDates || []))
+      .catch((requestError) => {
+        if (requestError.name !== 'AbortError') setError(requestError.message);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return controller;
+  };
+
+  useEffect(() => {
+    const controller = loadClosedDates();
+    return () => controller.abort();
+  }, []);
+
+  const handleCloseDate = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setFeedback('');
+    try {
+      await adminRequest('/api/admin-closed-dates', {
+        method: 'POST',
+        body: JSON.stringify({ closedDate }),
+      });
+      setFeedback(`${formatHistoryDate(closedDate)} is now closed for new bookings.`);
+      setClosedDates((current) => [...current, closedDate].sort());
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReopenDate = async (date) => {
+    if (!window.confirm(`Reopen ${formatHistoryDate(date)} for new bookings?`)) return;
+    setError('');
+    setFeedback('');
+    try {
+      await adminRequest(`/api/admin-closed-dates/${date}`, { method: 'DELETE' });
+      setClosedDates((current) => current.filter((closed) => closed !== date));
+      setFeedback(`${formatHistoryDate(date)} has been reopened.`);
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  };
+
+  const maxDate = shiftDate(getSalonToday(), 90);
+
+  return (
+    <div className="admin-closure-management">
+      <section className="card-box admin-closure-card">
+        <h3 className="font-serif">Close the salon on a date</h3>
+        <p>Select a date to stop new service and product-pickup bookings for that day. Existing bookings are not canceled or changed.</p>
+        <form className="admin-closure-form" onSubmit={handleCloseDate}>
+          <div className="form-field">
+            <label className="form-label" htmlFor="closureDate">Closure date</label>
+            <input
+              id="closureDate"
+              className="form-input"
+              type="date"
+              min={getSalonToday()}
+              max={maxDate}
+              value={closedDate}
+              onChange={(event) => setClosedDate(event.target.value)}
+              required
+            />
+          </div>
+          <button type="submit" className="btn-primary" disabled={saving || !closedDate}>
+            {saving ? 'Saving…' : 'Mark as closed'}
+          </button>
+        </form>
+        {feedback && <div className="status-alert alert-success" role="status">{feedback}</div>}
+        {error && <div className="status-alert alert-warning" role="alert">{error}</div>}
+      </section>
+
+      <section className="card-box admin-closure-card">
+        <h3 className="font-serif">Manually closed dates</h3>
+        {loading && <p role="status">Loading closure dates…</p>}
+        {!loading && closedDates.length === 0 && (
+          <p>No additional closure dates are currently set.</p>
+        )}
+        {!loading && closedDates.length > 0 && (
+          <ul className="admin-closure-list">
+            {closedDates.map((date) => (
+              <li key={date}>
+                <span>{formatHistoryDate(date)}</span>
+                <button type="button" className="btn-secondary" onClick={() => handleReopenDate(date)}>
+                  Reopen
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
 const BACKUP_DOWNLOADS = [
   { file: 'appointments', label: 'Appointments', detail: 'Every appointment: date, time, services, status, customer contact details, and notes.' },
   { file: 'customers', label: 'Customers', detail: 'One row per customer with their visit counts and latest contact details.' },
@@ -1159,16 +1271,19 @@ export default function AdminPanel() {
           <h2 className="font-serif">
             {adminSection === 'customers' ? 'Customer history'
               : adminSection === 'services' ? 'Service catalog'
-                : adminSection === 'backup' ? 'Backup & export' : 'Appointments'}
+                : adminSection === 'closures' ? 'Salon closures'
+                  : adminSection === 'backup' ? 'Backup & export' : 'Appointments'}
           </h2>
           <p>
             {adminSection === 'customers'
               ? 'Search customer records and review their appointment history.'
               : adminSection === 'services'
                 ? 'Manage the service menu shown to customers when they book.'
-                : adminSection === 'backup'
-                  ? 'Keep safe copies of the salon records and download them as PDF documents.'
-                  : 'Manage reservations saved in the booking database.'}
+                : adminSection === 'closures'
+                  ? 'Close selected dates for new customer bookings, or reopen a date.'
+                  : adminSection === 'backup'
+                    ? 'Keep safe copies of the salon records and download them as PDF documents.'
+                    : 'Manage reservations saved in the booking database.'}
           </p>
         </div>
         <div className="admin-toolbar-actions">
@@ -1216,6 +1331,14 @@ export default function AdminPanel() {
         </button>
         <button
           type="button"
+          className={adminSection === 'closures' ? 'active' : ''}
+          aria-pressed={adminSection === 'closures'}
+          onClick={() => setAdminSection('closures')}
+        >
+          Closures
+        </button>
+        <button
+          type="button"
           className={adminSection === 'backup' ? 'active' : ''}
           aria-pressed={adminSection === 'backup'}
           onClick={() => setAdminSection('backup')}
@@ -1226,6 +1349,7 @@ export default function AdminPanel() {
 
       {adminSection === 'customers' && <CustomerHistoryView />}
       {adminSection === 'services' && <ServiceManagementView />}
+      {adminSection === 'closures' && <ClosureManagementView />}
       {adminSection === 'backup' && <BackupView />}
 
       {adminSection === 'appointments' && (
