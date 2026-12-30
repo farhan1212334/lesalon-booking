@@ -314,7 +314,7 @@ export default function App() {
   useEffect(() => {
     if (activeTab !== 'book') return undefined;
     const controller = new AbortController();
-    apiRequest('/api/closed-dates', { signal: controller.signal })
+    apiRequest('/api/public-closed-dates', { signal: controller.signal })
       .then((result) => setManualClosedDates(result.closedDates || []))
       .catch((error) => {
         if (error.name !== 'AbortError') setManualClosedDates([]);

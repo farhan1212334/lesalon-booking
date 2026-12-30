@@ -715,7 +715,10 @@ function ClosureManagementView() {
     setError('');
     setFeedback('');
     try {
-      await adminRequest(`/api/admin-closed-dates/${date}`, { method: 'DELETE' });
+      await adminRequest('/api/admin-closed-dates', {
+        method: 'DELETE',
+        body: JSON.stringify({ closedDate: date }),
+      });
       setClosedDates((current) => current.filter((closed) => closed !== date));
       setFeedback(`${formatHistoryDate(date)} has been reopened.`);
     } catch (requestError) {

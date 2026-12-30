@@ -1309,7 +1309,7 @@ app.get('/api/services', async (_req, res) => {
   }
 });
 
-app.get('/api/closed-dates', async (_req, res) => {
+app.get('/api/public-closed-dates', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const result = await pool.query(
@@ -1326,7 +1326,7 @@ app.get('/api/closed-dates', async (_req, res) => {
   }
 });
 
-app.get(['/api/admin/closed-dates', '/api/admin-closed-dates'], requireAdmin, async (_req, res) => {
+app.get('/api/admin-closed-dates', requireAdmin, async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const result = await pool.query(
@@ -1341,7 +1341,7 @@ app.get(['/api/admin/closed-dates', '/api/admin-closed-dates'], requireAdmin, as
   }
 });
 
-app.post(['/api/admin/closed-dates', '/api/admin-closed-dates'], requireAdmin, async (req, res) => {
+app.post('/api/admin-closed-dates', requireAdmin, async (req, res) => {
   const closedDate = req.body?.closedDate;
   if (!isValidDateString(closedDate)) {
     return res.status(400).json({ error: 'Choose a valid closure date.' });
@@ -1367,8 +1367,8 @@ app.post(['/api/admin/closed-dates', '/api/admin-closed-dates'], requireAdmin, a
   }
 });
 
-app.delete(['/api/admin/closed-dates/:closedDate', '/api/admin-closed-dates/:closedDate'], requireAdmin, async (req, res) => {
-  const closedDate = req.params.closedDate;
+app.delete('/api/admin-closed-dates', requireAdmin, async (req, res) => {
+  const closedDate = req.body?.closedDate;
   if (!isValidDateString(closedDate)) {
     return res.status(400).json({ error: 'Choose a valid closure date.' });
   }
